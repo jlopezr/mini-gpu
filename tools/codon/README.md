@@ -19,8 +19,8 @@ RUN_SLOW=1 RUN_CODON=1 PYTHON=python3 tools/test --prototype 32 --full
 - Codon, si está instalado: se busca en `MINIGPU_CODON`, el PATH o
   `_build/codon-sdk/bin/codon`, y hace falta la biblioteca compartida de CPython
   (se detecta sola, o `CODON_PYTHON=/ruta/a/libpython`).
-- Python, si no (en Windows, siempre), sin avisar; y también con traza o perfil,
-  que son solo de Python.
+- Python, si no (en Windows, siempre), sin avisar; y también con traza. El
+  perfil de CPU y GPU se puede recoger en Codon.
 - Si Codon está pero no se puede compilar el motor, avisa en una línea y sigue con
   Python; `--backend codon` muestra el error completo.
 
@@ -45,7 +45,8 @@ prefiere al importar:
 |---|---|
 | `tools/codon_compat.codon` | Lo que le falta a Codon (`struct`, `int.from_bytes`, `dataclass`) |
 | `tools/sim_devices.codon` | Proxies de los periféricos Python (vídeo, serie, entrada) |
-| `11.gpu-sim-func/gpu_trace.codon`, `tools/sim_profile.codon`, `1.isa/asm2/minigpu_isa.codon` | Vacíos: traza, perfil y desensamblador no existen en el motor |
+| `11.gpu-sim-func/gpu_trace.codon`, `1.isa/asm2/minigpu_isa.codon` | Vacíos: traza y desensamblador no existen en el motor |
+| `tools/sim_profile.codon` | Perfil nativo: PCs de CPU/GPU, propias, llamadas, totales y ocupación; el anfitrión convierte los IDs de función a nombres |
 
 `tools/codon_backend.py` copia esas fuentes, sin cambiarlas, a
 `_build/codon-engine/<hash>/src/` y compila `tools/codon/engine.codon` con

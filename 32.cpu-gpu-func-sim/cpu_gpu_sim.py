@@ -153,11 +153,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.backend != "python":
         # `auto` usa Codon si está instalado (macOS y Linux) y, si no, Python sin
         # decir nada; si Codon está pero falla, avisa y sigue con Python. Con
-        # `codon`, el fallo es un error. Traza y perfil son solo de Python.
+        # `codon`, el fallo es un error. La traza sí necesita el motor Python;
+        # el perfil de CPU se contabiliza nativamente en Codon.
         tracing = args.trace or args.trace_file is not None or args.trace_limit is not None
-        if tracing or args.profile is not None or args.profile_annotate is not None:
+        if tracing:
             if args.backend == "codon":
-                print("Codon: traza/profiling usan el motor Python de referencia",
+                print("Codon: la traza usa el motor Python de referencia",
                       file=sys.stderr)
         else:
             from tools import codon_backend

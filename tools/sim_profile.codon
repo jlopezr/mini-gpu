@@ -1,7 +1,140 @@
-# Gemelo Codon de `sim_profile.py`: el perfil se queda en Python (el backend
-# Codon rechaza --profile; ver tools/codon/LIMITACIONES.md).
+# Perfil nativo mínimo: no se guarda en CpuGpuSystem (Codon no puede cambiar el
+# tipo de un campo que nació como None). El anfitrión lo activa antes de correr.
+from collections import Counter
+
+enabled: bool = False
+started: bool = False
+after_swaps: int = 0
+starts: list[int] = []
+cpu_pcs: Counter[int] = Counter[int]()
+gpu_pcs: Counter[int] = Counter[int]()
+gpu_active: Counter[int] = Counter[int]()
+gpu_live: Counter[int] = Counter[int]()
+own: Counter[int] = Counter[int]()
+total: Counter[int] = Counter[int]()
+calls: Counter[int] = Counter[int]()
+open_frames: Counter[int] = Counter[int]()
+stack: list[tuple[int, int, int]] = []
+executed: int = 0
+entry: int = -1
+
+OPCODE_JAL: int = 0x2C
+OPCODE_JALR: int = 0x2D
+OPCODE_JR: int = 0x2E
+
+
+def enable_native(after: int, function_starts: list[int]) -> None:
+    global enabled, started, after_swaps, starts, cpu_pcs, gpu_pcs, gpu_active, gpu_live
+    global own, total, calls, open_frames
+    global stack, executed, entry
+    enabled = True
+    started = after == 0
+    after_swaps = after
+    starts = function_starts
+    cpu_pcs = Counter[int]()
+    gpu_pcs = Counter[int]()
+    gpu_active = Counter[int]()
+    gpu_live = Counter[int]()
+    own = Counter[int]()
+    total = Counter[int]()
+    calls = Counter[int]()
+    open_frames = Counter[int]()
+    stack = []
+    executed = 0
+    entry = -1
+
+
+def native_enabled() -> bool:
+    return enabled
+
+
+def native_maybe_start(swaps: int) -> None:
+    global started
+    if enabled and not started and swaps >= after_swaps:
+        started = True
+
+
+def function_id(pc: int) -> int:
+    """Índice de la última etiqueta de función no posterior a pc."""
+    low = 0
+    high = len(starts)
+    while low < high:
+        middle = (low + high) // 2
+        if starts[middle] <= pc:
+            low = middle + 1
+        else:
+            high = middle
+    return low - 1
+
+
+def close_frame() -> None:
+    global stack
+    name, _, entered = stack.pop()
+    open_frames[name] -= 1
+    if not open_frames[name]:
+        total[name] += executed - entered
+
+
+def native_cpu(pc: int, word: Optional[int], next_pc: int, swaps: int = 0) -> None:
+    if enabled and started:
+        global executed, entry
+        executed += 1
+        cpu_pcs[pc] += 1
+        name = function_id(pc)
+        if entry < 0:
+            entry = name
+        own[name] += 1
+        if word is None:
+            return
+        opcode = word >> 26
+        if opcode == OPCODE_JAL or opcode == OPCODE_JALR:
+            callee = function_id(next_pc)
+            calls[callee] += 1
+            stack.append((callee, pc + 4, executed))
+            open_frames[callee] += 1
+        elif opcode == OPCODE_JR:
+            depth = len(stack) - 1
+            while depth >= 0:
+                if stack[depth][1] == next_pc:
+                    while len(stack) > depth:
+                        close_frame()
+                    break
+                depth -= 1
+
+
+def native_gpu(pc: int, mask: int, live: int, word: Optional[int]) -> None:
+    if enabled and started and word is not None:
+        gpu_pcs[pc] += 1
+        active = 0
+        living = 0
+        while mask:
+            active += mask & 1
+            mask >>= 1
+        while live:
+            living += live & 1
+            live >>= 1
+        gpu_active[pc] += active
+        gpu_live[pc] += living
+
+
+def finish_native() -> None:
+    while stack:
+        close_frame()
+    if entry >= 0:
+        total[entry] = executed
 
 
 class GpuEvents:
+    """Consumidor tipado del evento GPU; sustituye al perfil Python en Codon."""
+    detail: bool
+    recording: bool
+
     def __init__(self, profile, trace):
+        self.detail = False
+        self.recording = False
+
+    def __call__(self, event) -> None:
+        native_gpu(event.pc, event.mask, event.live, event.word)
+
+    def finish(self, text: str) -> None:
         pass

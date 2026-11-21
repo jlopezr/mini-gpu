@@ -60,8 +60,8 @@ memoria. Instrucciones y framebuffer idénticos.
 
 Otros cambios de diseño que pidió Codon, sin limitación propia: la GPU avisa al
 sistema con `MachineHooks.on_retire` (`tools/mmio_device.py`) y no con una función
-guardada en un campo; el perfil de la CPU se lleva desde la CLI
-(`minicpu_sim.run_profiled`) y no desde `CPU.run`; `_Port` pregunta
+guardada en un campo; el perfil nativo de CPU vive en el estado global de
+`tools/sim_profile.codon`, no en un campo dinámico de `CPU`; `_Port` pregunta
 `gpu_may_read` al dispositivo en vez de `getattr(device, "gpu_readable", None)`.
 
 ## Lo que se queda en Python por diseño
@@ -70,8 +70,10 @@ No son carencias que se espere que Codon resuelva, sino consecuencia de que
 compila con tipos estáticos:
 
 - **Ganchos dinámicos**: la traza (`system.trace`, `TraceEvent` con una tupla de
-  longitud variable) y el perfil (`cpu.profile`) son `None` o un objeto Python. Con
-  ellos, `sim-sys` usa el motor Python (con un aviso si se pidió `--backend codon`).
+  longitud variable) es `None` o un objeto Python. Con traza, `sim-sys` usa el
+  motor Python. El perfil de Codon evita ese campo: `minigpu_core` llama al
+  contador global tipado de `tools/sim_profile.codon` tras cada warp retirado y
+  el anfitrión nombra los IDs al terminar.
 - **Validación de configuración**: `configure_warps` valida JSON con `isinstance`
   sobre objetos arbitrarios.
 - **Periféricos y anfitrión**: vídeo, serie y entrada (con ventana Tk, terminal,

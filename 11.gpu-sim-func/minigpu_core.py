@@ -7,6 +7,7 @@ además el backend Codon de `sim-sys`, así que no usa `sys.path`, `argparse` ni
 `sys.path` la raíz del repositorio y esta carpeta, que pone quien lo importa.
 """
 from gpu_trace import TextTrace, TraceEvent
+import tools.sim_profile as sim_profile
 from tools.sysid_device import (
     BIT_DIV, BIT_MUL, BIT_SIMT, BIT_SUBWORD, SysIdDevice,
 )
@@ -830,21 +831,29 @@ class StreamingMultiprocessor:
 
     def _step_warp(self, warp, system) -> bool:
         trace = system.trace
-        if trace is None:
+        native_profile = sim_profile.native_enabled()
+        if trace is None and not native_profile:
             return warp.step(system)
         pc, mask = warp.pc, warp.active_mask
         word = None
         if 0 <= pc and not pc & 3 and pc + 4 <= len(self.memory):
             word = load_u32(self.memory, pc)
         before = {}
-        if trace.detail and trace.recording:
+        if trace is not None and trace.detail and trace.recording:
             before = {lane.core_id: lane.regs.copy() for lane in warp.processors
                       if mask & (1 << lane.core_id)}
         try:
             completed = warp.step(system)
         except SimulationError as exc:
-            trace(TraceEvent(warp.warp_id, pc, mask, warp.live_mask, word, warp.pc, f'SIMULADOR: {exc}'))
+            if native_profile:
+                sim_profile.native_gpu(pc, mask, warp.live_mask, word)
+            if trace is not None:
+                trace(TraceEvent(warp.warp_id, pc, mask, warp.live_mask, word, warp.pc, f'SIMULADOR: {exc}'))
             raise
+        if native_profile:
+            sim_profile.native_gpu(pc, mask, warp.live_mask, word)
+        if trace is None:
+            return completed
         details = []
         fault = system.fault
         if fault:

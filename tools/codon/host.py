@@ -78,6 +78,20 @@ class Host:
         a = self.args
         return [(v is not None, v or 0) for v in (a.run_limit, a.cpu_run_limit, a.gpu_run_limit)]
 
+    def has_profile(self):
+        return self.args.profile is not None
+
+    def profile_after_swaps(self):
+        return self.args.profile_after_swaps
+
+    def profile_starts(self):
+        """Direcciones de las funciones, ya filtradas como en el perfil Python."""
+        from tools import sim_profile
+        if not hasattr(self, "profile_symbols"):
+            profile = sim_profile.from_arguments(self.args)
+            self.profile_symbols = profile.symbols
+        return self.profile_symbols.starts
+
     def has_device(self, name):
         return getattr(self.system, name) is not None
 
@@ -116,6 +130,9 @@ class Host:
         s = self.system
         obj = {"system": s, "cpu": s.cpu, "gpu": s.gpu, "gpu.system": s.gpu.system,
                "sm": s.gpu.system.streaming_multiprocessor}.get(target)
+        if target == "profile":
+            setattr(self, f"native_{name}", value)
+            return
         if target == "warp":
             obj = s.gpu.warps[index]
         elif target == "lane":
@@ -143,7 +160,26 @@ class Host:
             Path(target).write_text(json.dumps(snapshot(self.system), sort_keys=True))
         try:
             sim_peripherals.write_outputs(self.args, self.system)
-            self.exit_status = sim.finish_run(self.args, self.system,
+            profile = None
+            if hasattr(self, "native_cpu_pcs"):
+                from tools import sim_profile
+                symbols = getattr(self, "profile_symbols", None)
+                profile = sim_profile.Profile(symbols) if symbols is not None else sim_profile.from_arguments(self.args)
+                profile.cpu_pcs.update(dict(self.native_cpu_pcs))
+                profile.gpu_pcs.update(dict(self.native_gpu_pcs))
+                profile.gpu_active.update(dict(self.native_gpu_active))
+                profile.gpu_live.update(dict(self.native_gpu_live))
+                for pc, count in profile.gpu_pcs.items():
+                    profile.gpu[symbols.function(pc)] += count
+                for field in ("own", "calls", "total"):
+                    counter = getattr(profile, field)
+                    for function, count in dict(getattr(self, f"native_{field}")).items():
+                        name = symbols.names[int(function)] if int(function) >= 0 else sim_profile.UNNAMED
+                        counter[name] += int(count)
+                profile.executed = int(self.native_executed)
+                if int(self.native_entry) >= 0:
+                    profile.entry = symbols.names[int(self.native_entry)]
+            self.exit_status = sim.finish_run(self.args, self.system, profile,
                                               limited=limited or None, stalled=stalled)
         except (OSError, ValueError) as exc:
             print(f"Simulador: {exc}", file=sys.stderr)

@@ -840,6 +840,7 @@ class CpuGpuSystem(MachineHooks):
         """Instrucción de warp retirada: también avanza el reloj de los dispositivos."""
         self._limit_slack -= 1
         self.tick_devices()
+        sim_profile.native_maybe_start(self.video.swap_count if self.video is not None else 0)
 
     def request_stop(self) -> None:
         """Para los dos núcleos en su próxima instrucción (ventana cerrada, F12...)."""
@@ -938,13 +939,20 @@ class CpuGpuSystem(MachineHooks):
         if retired:
             self.cpu_instructions += 1
             self._limit_slack -= 1
-            if self.profile is not None and self.profile_started:
+            native_profile = sim_profile.native_enabled()
+            word: int | None = None
+            if native_profile or (self.profile is not None and self.profile_started):
                 try:
                     word = cpu.read_u32(pc)
                 except RuntimeError:
                     word = None
+                if native_profile:
+                    sim_profile.native_cpu(pc, word, cpu.pc,
+                                           self.video.swap_count if self.video is not None else 0)
+            if self.profile is not None and self.profile_started:
                 self.profile.cpu(pc, word, cpu.pc)
             self.tick_devices()
+            sim_profile.native_maybe_start(self.video.swap_count if self.video is not None else 0)
             self._maybe_start_profile()
         return retired
 

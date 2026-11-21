@@ -11,6 +11,7 @@ from cpu_gpu_core import CpuGpuSystem, InstructionLimitExceeded
 from cpu_gpu_core import MAX_LANES
 from minigpu_core import SimulationError
 from tools.sim_devices import Bridge, InputDevice, SerialDevice, VideoDevice
+import tools.sim_profile as sim_profile
 
 
 def limit(limits, index: int) -> Optional[int]:
@@ -90,6 +91,9 @@ system = CpuGpuSystem(int(h.memory_size()), int(h.num_warps()), int(h.warp_size(
 bridge.machine = system
 h.bind_memory(int(system.memory._ptr), len(system.memory))
 system.cpu.pc = int(h.start_pc())
+profiling = bool(h.has_profile())
+if profiling:
+    sim_profile.enable_native(int(h.profile_after_swaps()), list[int](h.profile_starts()))
 
 limits = h.limits()
 status = ""
@@ -105,5 +109,16 @@ except ValueError as exc:
     h.fail(exc.message)
     sys.exit(int(h.result()))
 export(h, system)
+if profiling:
+    h.set("profile", 0, "cpu_pcs", list(sim_profile.cpu_pcs.items()))
+    h.set("profile", 0, "gpu_pcs", list(sim_profile.gpu_pcs.items()))
+    h.set("profile", 0, "gpu_active", list(sim_profile.gpu_active.items()))
+    h.set("profile", 0, "gpu_live", list(sim_profile.gpu_live.items()))
+    sim_profile.finish_native()
+    h.set("profile", 0, "own", list(sim_profile.own.items()))
+    h.set("profile", 0, "calls", list(sim_profile.calls.items()))
+    h.set("profile", 0, "total", list(sim_profile.total.items()))
+    h.set("profile", 0, "executed", sim_profile.executed)
+    h.set("profile", 0, "entry", sim_profile.entry)
 h.finish(status, limited)
 sys.exit(int(h.result()))

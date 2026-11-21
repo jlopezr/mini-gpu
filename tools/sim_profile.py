@@ -317,6 +317,20 @@ def display(name: str) -> str:
     return f"{name[len(KERNEL_PREFIX):]} (kernel)" if name.startswith(KERNEL_PREFIX) else name
 
 
+# El motor Codon usa su gemelo para contar PCs sin callbacks Python. Estos no-op
+# mantienen el núcleo común utilizable por el backend Python.
+def native_enabled() -> bool:
+    return False
+
+
+def native_maybe_start(swaps: int) -> None:
+    pass
+
+
+def native_cpu(pc: int, word: int | None, next_pc: int, swaps: int = 0) -> None:
+    pass
+
+
 def from_arguments(args) -> Profile | None:
     if args.profile_after_swaps < 0:
         raise ValueError("--profile-after-swaps no puede ser negativo")

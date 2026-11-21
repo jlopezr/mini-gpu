@@ -75,6 +75,53 @@ class CodonBackendTest(unittest.TestCase):
             with self.subTest(source=source):
                 self.source(source,'--run-limit','50')
 
+    def test_native_profile_keeps_calls_and_inclusive_totals(self):
+        """El perfil nativo sigue la misma pila (incluido BRA final y recursión) que Python."""
+        source = '''
+            start: MOVI R30, 4096
+                   JAL R31, main
+                   HALT
+            main:  ADD R20, R31, R0
+                   JAL R31, leaf
+                   JAL R31, tail
+                   MOVI R1, 2
+                   JAL R31, rec
+                   ADD R31, R20, R0
+                   JR R31
+            leaf:  ADDI R2, R2, 1
+                   JR R31
+            tail:  ADDI R3, R3, 1
+                   BRA leaf
+            rec:   BEQ R1, R0, done
+                   ADDI R30, R30, -4
+                   STORE R31, R30, 0
+                   ADDI R1, R1, -1
+                   JAL R31, rec
+                   LOAD R31, R30, 0
+                   ADDI R30, R30, 4
+            done:  JR R31
+        '''
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / 'profile.asm'
+            program.write_text(source)
+            options = ['--memory-size', '0x100000', '--profile']
+            python = subprocess.run([sys.executable, str(Path(sim.__file__)), str(program), *options],
+                                    text=True, capture_output=True)
+            codon = subprocess.run([str(self.binary), str(program), *options], env=self.env,
+                                   text=True, capture_output=True)
+        self.assertEqual(codon.returncode, python.returncode, codon.stderr)
+        self.assertEqual(codon.stdout, python.stdout, codon.stderr)
+
+    def test_native_profile_includes_gpu_occupancy(self):
+        program = CASES / 'launch' / 'launch.asm'
+        options = ['--profile', '--run-limit', '10000']
+        python = subprocess.run([sys.executable, str(Path(sim.__file__)), str(program), *options],
+                                text=True, capture_output=True)
+        codon = subprocess.run([str(self.binary), str(program), *options], env=self.env,
+                               text=True, capture_output=True)
+        self.assertEqual(codon.returncode, python.returncode, codon.stderr)
+        self.assertEqual(codon.stdout, python.stdout, codon.stderr)
+
     def mixed(self,kernel):
         return f'''
             LI R10, MMIO_GPU_WARPS_BASE
