@@ -16,7 +16,7 @@
 //   ID/I: {valid,warp,pc,instruction,sequential_pc}   -- presenta la direccion de RF
 //   RR/D: {valid,warp,pc,instruction,sequential_pc,   -- decode + rf_a/rf_b ya
 //       target,branch_target,rf_a,rf_b}                 resueltos (RF de 1 ciclo)
-//   X: igual que D + `done` (mascara de lanes que ya retiraron)
+//   X: igual que D + `x_done` (mascara de lanes que ya retiraron)
 //
 // El mismo warp nunca ocupa dos etapas a la vez: `busy[w]` se fija al elegir
 // en S y se libera solo al comprometer (commit), sea por X, por una especial
@@ -195,7 +195,7 @@ module gpu_sm #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_PATH_
     reg [31:0] x_logical_id, x_warp_arg;
     reg [31:0] x_pc, x_instruction, x_sequential_pc, x_target, x_branch_target;
     reg [255:0] x_rf_a, x_rf_b;
-    reg [7:0] done;
+    reg [7:0] x_done;
 
     // Estado explícito de las dos últimas fases. MEM puede contener varios
     // warps dentro de la LSU; WB es un único pulso de commit por ciclo.
@@ -215,8 +215,9 @@ module gpu_sm #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_PATH_
     reg [31:0] mem_q_pc, mem_q_next_pc;
     reg [7:0] mem_q_active, mem_q_error, mem_q_write_mask;
     reg [255:0] mem_q_write_data;
-    reg wb_valid;
-    reg [2:0] wb_warp;
+    // Pulso de observabilidad de retiro; no es la cola fisica `wb_q_*`.
+    reg retire_valid;
+    reg [2:0] retire_warp;
     // Registro fisico de WB, compartido por ALU lineales, respuestas MEM y
     // operaciones RR que no tocan las pilas SIMT.
     reg wb_q_valid;
@@ -254,7 +255,8 @@ module gpu_sm #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_PATH_
         (mem_q_valid ? 2'd1 : 2'd0);
 
     // Solo para %d de diagnostico en testbenches (dut.sm.state): MEM se ve en
-    // mem_valid y WB en wb_valid, porque no caben fielmente en este resumen.
+    // mem_valid y el pulso de retiro en retire_valid, porque no caben fielmente
+    // en este resumen.
     wire [4:0] state = {x_valid,d_valid,i_valid,f_valid,is_valid};
 
     assign halted=!running && busy==8'b0 && !mem_q_valid && lsu_occupied==0;
@@ -370,13 +372,13 @@ module gpu_sm #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_PATH_
     // gpu_lane.v: STATE_EXECUTE deja la escritura lista, y el retiro no se ve
     // hasta STATE_RETIRE). ALU y control capturan su resultado o decisión en
     // EX/WB; la autoridad arquitectónica de ambos está en WB.
-    wire x_completes = x_valid && (&done);
+    wire x_completes = x_valid && (&x_done);
     wire x_writes_this_cycle = x_valid && |(lane_we & active[x_warp]);
     // MEM dispone de su propio registro, por lo que puede aceptar la respuesta
     // durante X. Solo se frena si ya hay otra respuesta esperando WB.
     wire lsu_commits = response_commit;
     // El pulso de retire de una lane se observa un flanco despues de que esta
-    // prepare el resultado. Retener wb_q hasta que `done` ya lo haya
+    // prepare el resultado. Retener wb_q hasta que `x_done` ya lo haya
     // consolidado impide vaciarlo en esa ventana intermedia.
     // Una instruccion joven puede ejecutar mientras una MEM del mismo warp
     // espera, pero no puede retirar antes. Al bloquear este fire, la respuesta
@@ -745,7 +747,7 @@ module gpu_sm #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_PATH_
     wire [7:0] launch_set = launch_all ? desc_enabled : launch_mask;
 
     always @(posedge clk) begin
-        instruction_retired<=0; retired_lanes<=8'd0; wb_valid<=0;
+        instruction_retired<=0; retired_lanes<=8'd0; retire_valid<=0;
         if (reset || soft_reset) begin
             init_address<=0; init_done<=0; running<=0; pause_pending<=0; stepping<=0; step_locked<=0;
             cursor<=0; busy<=0; wait_bar<=0; releasing<=0; load_is_write<=0;
@@ -758,11 +760,11 @@ module gpu_sm #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_PATH_
             d_valid<=0; d_settled<=0; d_ready<=0; d_warp<=0; d_pc<=0; d_instruction<=0; d_sequential_pc<=0; d_target<=0; d_branch_target<=0;
             d_rf_a<=0; d_rf_b<=0;
             x_valid<=0; x_started<=0; x_warp<=0; x_logical_id<=0; x_warp_arg<=0; x_pc<=0; x_instruction<=0; x_sequential_pc<=0; x_target<=0; x_branch_target<=0;
-            x_rf_a<=0; x_rf_b<=0; done<=0;
+            x_rf_a<=0; x_rf_b<=0; x_done<=0;
             mem_valid<=0; mem_q_valid<=0; mem_q_warp<=0; mem_q_rd<=0;
             mem_q_pc<=0; mem_q_next_pc<=0; mem_q_active<=0; mem_q_error<=0;
             mem_q_write_mask<=0; mem_q_write_data<=0;
-            wb_valid<=0; wb_warp<=0;
+            retire_valid<=0; retire_warp<=0;
             wb_q_valid<=0; wb_q_ready<=0; wb_q_source<=WB_NONE; wb_q_warp<=0; wb_q_rd<=0;
             wb_q_pc<=0; wb_q_next_pc<=0; wb_q_instruction<=0; wb_q_target<=0; wb_q_active<=0;
             wb_q_write_data<=0; wb_q_write_mask<=0; wb_q_error<=0;
@@ -895,7 +897,7 @@ module gpu_sm #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_PATH_
             end else if (wb_packet_valid && wb_packet_source == WB_ALU) begin
                 // Commit de las ALU lineales: writeback y retiro salen del
                 // mismo packet registrado. En una NOP wb_q no es necesario.
-                wb_valid<=1; wb_warp<=wb_packet_warp;
+                retire_valid<=1; retire_warp<=wb_packet_warp;
                 if (wb_packet_rd != 0 && x_linear_alu_writes)
                     pending_write[wb_packet_warp][wb_packet_rd]<=0;
                 pc[wb_packet_warp]<=wb_q_valid ? wb_q_next_pc : x_sequential_pc;
@@ -907,7 +909,7 @@ module gpu_sm #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_PATH_
             end else if (wb_packet_valid && wb_packet_source == WB_EX) begin
                 // Todos los campos de control proceden del packet EX/WB; X
                 // solo espera a que WB acepte para liberar su token.
-                wb_valid<=1; wb_warp<=wb_packet_warp;
+                retire_valid<=1; retire_warp<=wb_packet_warp;
                 // Valor por defecto para saltos no tomados; los caminos de
                 // control de abajo lo sobrescriben con su destino efectivo.
                 issue_pc[wb_packet_warp]<=wb_q_next_pc;
@@ -969,7 +971,7 @@ module gpu_sm #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_PATH_
                     for(w=7;w>=0;w=w-1)
                         if(mem_q_error[w]) fault(ERROR_MEMORY_ACCESS,wb_packet_warp,w[2:0],1'b1);
                 end else begin
-                    wb_valid<=1; wb_warp<=wb_packet_warp;
+                    retire_valid<=1; retire_warp<=wb_packet_warp;
                     pc[wb_packet_warp]<=mem_q_next_pc;
                     if (!mem_younger[wb_packet_warp]) issue_pc[wb_packet_warp]<=mem_q_next_pc;
                     retire_from_wb(wb_packet_warp,mem_q_active);
@@ -981,7 +983,7 @@ module gpu_sm #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_PATH_
                 // BAR, EXIT y HALT llegan aqui ya desligadas de D. No tocan
                 // las pilas SIMT; SSY conserva su camino propio inmediatamente
                 // debajo hasta migrar los cambios de pila de forma atomica.
-                wb_valid<=1; wb_warp<=wb_packet_warp;
+                retire_valid<=1; retire_warp<=wb_packet_warp;
                 case(wb_q_instruction[31:26])
                     6'h32: begin // BAR
                         if(wb_q_active!=live[wb_packet_warp])
@@ -1006,7 +1008,7 @@ module gpu_sm #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_PATH_
                     end
                 endcase
             end else if (wb_packet_valid && wb_packet_source == WB_RR) begin
-                wb_valid<=1; wb_warp<=wb_packet_warp;
+                retire_valid<=1; retire_warp<=wb_packet_warp;
                 case(wb_q_instruction[31:26])
                     6'h31: begin // SSY: la pila solo cambia desde WB.
                         if(|wb_q_target[31:17] || |wb_q_target[1:0])
@@ -1209,7 +1211,7 @@ module gpu_sm #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_PATH_
                 x_instruction<=d_instruction; x_sequential_pc<=d_sequential_pc;
                 x_target<=d_target; x_branch_target<=d_branch_target;
                 x_rf_a<=d_rf_a; x_rf_b<=d_rf_b;
-                done<=~active[d_warp];
+                x_done<=~active[d_warp];
                 d_valid<=0;
             end else if (x_valid && !x_started) begin
                 // El ciclo anterior x_instruction/x_rf_a ya estaban estables
@@ -1221,7 +1223,7 @@ module gpu_sm #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_PATH_
                 // Si solo esperamos `lane_retired`, TRAP, DIV por cero y los
                 // fallos de opcode/encoding dejan el token de X ocupado para
                 // siempre y el monitor nunca llega a observar `halted`.
-                done<=done | lane_retired | lane_halted;
+                x_done<=x_done | lane_retired | lane_halted;
             end
 
             // ---------------------------------------------------------
