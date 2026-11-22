@@ -28,6 +28,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -82,6 +83,34 @@ class IdentificacionHostTest(unittest.TestCase):
 
 
 class ProtocoloCompartidoTest(unittest.TestCase):
+    def test_escritura_de_memoria_notifica_progreso_por_bloque(self):
+        from tools.monitor_protocol import MonitorClient
+        from unittest.mock import Mock
+
+        connection = mock.Mock()
+        connection.read.return_value = b"\xa0"
+        client = MonitorClient(connection)
+        client.MEMORY_REGIONS = ((0, 1024),)
+        progress = mock.Mock()
+        client.write_memory(0, b"x" * 257, progress)
+
+        self.assertEqual(progress.call_args_list,
+                         [mock.call(256, 257), mock.call(257, 257)])
+
+    def test_escritura_grande_se_habilita_solo_en_cliente_negociado(self):
+        from tools.monitor_protocol import MAX_WRITE_BLOCK_SIZE, MonitorClient
+
+        connection = mock.Mock()
+        connection.read.return_value = b"\xa0"
+        client = MonitorClient(connection)
+        client.MEMORY_REGIONS = ((0, MAX_WRITE_BLOCK_SIZE),)
+        client.MAX_WRITE_BLOCK_SIZE = MAX_WRITE_BLOCK_SIZE
+        client.write_memory(0, b"x" * MAX_WRITE_BLOCK_SIZE)
+
+        # Comando + dirección + longitud + todo el payload: un único ACK.
+        self.assertEqual(len(connection.write.call_args.args[0]),
+                         MAX_WRITE_BLOCK_SIZE + 7)
+
     def test_ningun_monitor_reimplementa_el_protocolo(self):
         """Si alguien vuelve a pegar el cliente entero en una carpeta, aquí
         salta. Es la regresión que esta refactorización existe para evitar."""

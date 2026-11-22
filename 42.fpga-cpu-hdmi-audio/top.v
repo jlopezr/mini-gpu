@@ -98,19 +98,21 @@ module top (
       .rxd(uart_rx_data), .rxd_strobe(uart_rx_strobe),
       .txd(uart_tx_data), .txd_strobe(uart_tx_strobe), .txd_ready(uart_tx_ready));
 
-  // Keep UART receive routing and the monitor's large command FSM on separate
-  // timing stages. The strobe is delayed with its byte, preserving semantics.
-  (* keep = "true" *) reg [7:0] monitor_rx_data;
-  (* keep = "true" *) reg monitor_rx_strobe;
-  always @(posedge clk) begin
-    if (reset) begin
-      monitor_rx_data <= 8'h00;
-      monitor_rx_strobe <= 1'b0;
-    end else begin
-      monitor_rx_data <= uart_rx_data;
-      monitor_rx_strobe <= uart_rx_strobe;
-    end
-  end
+  // La UART entrega un pulso por byte, pero el monitor puede esperar varios
+  // ciclos una respuesta SDRAM entre dos bytes de WRITE_BLOCK. Antes el pulso
+  // se perdia en esa espera y un paquete largo se desincronizaba. Esta FIFO
+  // desacopla ambos ritmos: el monitor saca exactamente un byte cuando declara
+  // `monitor_rx_ready`. Tiene 2 KiB, igual que el mayor WRITE_BLOCK que manda
+  // el cliente: incluso si SDRAM se detiene durante un paquete entero no se
+  // pierde ningun byte ni se desincroniza el protocolo visible desde el PC.
+  wire [7:0] monitor_rx_data;
+  wire monitor_rx_ready;
+  wire [11:0] monitor_rx_count;
+  wire monitor_rx_strobe = monitor_rx_ready && (monitor_rx_count != 0);
+  byte_fifo #(.DEPTH(2048), .ABITS(11)) monitor_uart_rx_fifo (
+      .clk(clk), .reset(reset),
+      .push(uart_rx_strobe), .push_data(uart_rx_data),
+      .pop(monitor_rx_strobe), .head(monitor_rx_data), .count(monitor_rx_count));
 
   wire [31:0] mem_address;
   wire [7:0] mem_write_data, mem_read_data, last_command;
@@ -162,12 +164,13 @@ module top (
   // El monitor ya no lleva ventanas MMIO: los comandos de bloque solo comprueban que un bloque
   // que empieza en RAM acabe en RAM (RAM_END) y que ninguno de la vuelta al espacio de 32 bits.
   // Que registro existe y cual no lo dice el decodificador MMIO, que contesta error a todo hueco.
-  monitor #(.VERSION_MAJOR(8'd5),.VERSION_MINOR(8'd42),
+  monitor #(.VERSION_MAJOR(8'd6),.VERSION_MINOR(8'd42),
       .HAS_SERIAL(1), .HAS_INPUT(1),
       .RAM_END(33'h0_0200_0000))
     monitor_i (
       .clk(clk), .reset(reset), .rx_data(monitor_rx_data),
       .rx_strobe(monitor_rx_strobe),
+      .rx_ready(monitor_rx_ready),
       .tx_data(uart_tx_data), .tx_strobe(uart_tx_strobe), .tx_ready(uart_tx_ready),
       .mem_address(mem_address), .mem_write_data(mem_write_data),
       .mem_write_enable(mem_write_enable),
@@ -1009,7 +1012,7 @@ module top (
       .ISA_PROFILE(`SYSID_ISA_PROFILE),
       .DEVICES(`SYSID_DEVICES),
       .MEM_BASE(`SYSID_MEM_BASE), .MEM_SIZE(`SYSID_MEM_SIZE),
-      .MONITOR_VERSION(`SYSID_MONITOR_VERSION))   // 5.42, el mismo que monitor_i
+      .MONITOR_VERSION(`SYSID_MONITOR_VERSION))   // 6.42, el mismo que monitor_i
     mmio_decoder_i(
       .clk(clk),
       .select(mmio_select), .write(mmio_write), .write_mask(mmio_write_mask), .address(mmio_address),

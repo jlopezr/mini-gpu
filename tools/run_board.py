@@ -53,8 +53,20 @@ def run_monitor_cli(prototype_dir: Path, port: str, *args: str) -> str:
     capture-frames.ps1: el CLI ya sabe formatear cada comando, no hay que
     reimplementar el protocolo aquí."""
     command = [sys.executable, str(prototype_dir / "monitor.py"), *args, "--port", port]
-    completed = subprocess.run(command, cwd=str(prototype_dir), capture_output=True, text=True)
-    output = (completed.stdout or "") + (completed.stderr or "")
+    # `write-block` puede tardar varios minutos para una imagen de juego. Su
+    # progreso va por stderr (para no contaminar la salida del comando), que
+    # se deja heredado para que llegue al terminal inmediatamente.
+    streaming = args and args[0] == "write-block"
+    completed = subprocess.run(
+        command,
+        cwd=str(prototype_dir),
+        stdout=subprocess.PIPE,
+        stderr=None if streaming else subprocess.PIPE,
+        text=True,
+    )
+    output = completed.stdout or ""
+    if not streaming:
+        output += completed.stderr or ""
     if completed.returncode != 0:
         raise SystemExit(f"error: `monitor.py {' '.join(args)}` falló:\n{output}")
     print(output, end="" if output.endswith("\n") else "\n")

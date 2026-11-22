@@ -37,11 +37,54 @@ lee del TEXTO sin importar el módulo.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TextIO
 
 import serial
 
 MAX_BLOCK_SIZE = 256
+# READ_BLOCK usa una BRAM de 256 bytes en el monitor. WRITE_BLOCK, en cambio,
+# escribe el flujo UART directamente a memoria y desde protocolo 6 acepta el
+# máximo que cabe en su longitud de 16 bits.
+# WRITE_BLOCK del protocolo 6 admite hasta 65535 bytes. La FIFO RX de la 42
+# absorbe pausas del bus, pero el escritor SDRAM tiene un rendimiento sostenido
+# inferior a la UART; 2 KiB mantiene el desfase de cada paquete por debajo de
+# la capacidad de la FIFO sin reintroducir el coste de ACK de los 256 B.
+MAX_WRITE_BLOCK_SIZE = 2048
+
+
+class TransferProgress:
+    """Progreso compacto para una transferencia larga por el monitor UART.
+
+    El protocolo no escribe nada por sí mismo: el cliente decide si quiere
+    mostrarlo pasando esta instancia a :meth:`MonitorClient.write_memory`.
+    Se limita a cuatro refrescos por segundo para no convertir una carga de
+    muchos bloques pequeños en otro cuello de botella.
+    """
+
+    def __init__(self, total: int, *, stream: TextIO) -> None:
+        self.total = total
+        self.stream = stream
+        self.started = time.monotonic()
+        self.last_update = self.started
+
+    def __call__(self, completed: int, total: int) -> None:
+        now = time.monotonic()
+        if completed != total and now - self.last_update < 0.25:
+            return
+        self.last_update = now
+        elapsed = max(now - self.started, 0.001)
+        rate = completed / elapsed
+        percent = 100 * completed / total if total else 100
+        remaining = (total - completed) / rate if rate else 0
+        print(
+            f"\r== loading {completed:,}/{total:,} bytes ({percent:5.1f}%) "
+            f"{rate / 1024:.1f} KiB/s, ETA {remaining:.0f}s",
+            end="\n" if completed == total else "",
+            file=self.stream,
+            flush=True,
+        )
 
 CMD_PING = b"\x01"
 CMD_GET_VERSION = b"\x02"
@@ -125,9 +168,9 @@ class CpuStatus:
     pc: int
 
 
-def validate_block(address: int, length: int, regions) -> None:
-    if not 1 <= length <= MAX_BLOCK_SIZE:
-        raise MonitorError(f"Block length must be between 1 and {MAX_BLOCK_SIZE}")
+def validate_block(address: int, length: int, regions, maximum: int = MAX_BLOCK_SIZE) -> None:
+    if not 1 <= length <= maximum:
+        raise MonitorError(f"Block length must be between 1 and {maximum}")
     if not any(start <= address and address + length <= end
                for start, end in regions):
         raise MonitorError("Block is outside the currently implemented memory regions")
@@ -166,6 +209,8 @@ class MonitorClient:
     # un fallo ruidoso y no uno silencioso.
     MEMORY_REGIONS: tuple = ()
     MAX_BLOCK_SIZE = MAX_BLOCK_SIZE
+    # Se eleva a MAX_WRITE_BLOCK_SIZE después de negociar GET_VERSION >= 6.
+    MAX_WRITE_BLOCK_SIZE = MAX_BLOCK_SIZE
 
     def __init__(self, connection: serial.Serial) -> None:
         self.connection = connection
@@ -295,7 +340,8 @@ class MonitorClient:
         return value
 
     def write_block(self, address: int, data: bytes) -> None:
-        validate_block(address, len(data), self.MEMORY_REGIONS)
+        validate_block(address, len(data), self.MEMORY_REGIONS,
+                       self.MAX_WRITE_BLOCK_SIZE)
         request = (
             bytes((CMD_WRITE_BLOCK,))
             + self._address_bytes(address)
@@ -322,11 +368,18 @@ class MonitorClient:
 
         return self._read_exact(length)
 
-    def write_memory(self, address: int, data: bytes) -> None:
+    def write_memory(
+        self,
+        address: int,
+        data: bytes,
+        progress: Callable[[int, int], None] | None = None,
+    ) -> None:
         validate_transfer(address, len(data), self.MEMORY_REGIONS)
-        for offset in range(0, len(data), self.MAX_BLOCK_SIZE):
-            chunk = data[offset:offset + self.MAX_BLOCK_SIZE]
+        for offset in range(0, len(data), self.MAX_WRITE_BLOCK_SIZE):
+            chunk = data[offset:offset + self.MAX_WRITE_BLOCK_SIZE]
             self.write_block(address + offset, chunk)
+            if progress is not None:
+                progress(offset + len(chunk), len(data))
 
     def read_memory(self, address: int, length: int) -> bytes:
         validate_transfer(address, length, self.MEMORY_REGIONS)

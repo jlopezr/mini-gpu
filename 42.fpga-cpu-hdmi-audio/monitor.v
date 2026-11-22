@@ -59,8 +59,11 @@
  * cambia el protocolo de las carpetas que no lo tienen, y su mayor no sube.
  * ---------------------------------------------------------------------------
  *
- * Addresses and lengths are transferred most-significant byte first. Block
- * lengths must be between 1 and 256 bytes. The memory reports invalid ranges.
+ * Addresses and lengths are transferred most-significant byte first. READ_BLOCK
+ * lengths must be between 1 and 256 bytes (its response lives in a BRAM).
+ * Desde protocolo 6 WRITE_BLOCK acepta 1..65535 bytes: sus datos entran y se
+ * escriben en streaming, sin reservar ese tamaño en FPGA. The memory reports
+ * invalid ranges.
  * The host must wait for the complete response before sending another command.
  *
  * READ_WORD devuelve los cuatro bytes en little-endian y EXIGE la direccion
@@ -125,6 +128,10 @@ module monitor #(
     input reset,
     input [7:0] rx_data,
     input rx_strobe,
+    // El adaptador UART solo avanza su FIFO cuando la FSM puede consumir el
+    // byte. Sin este ready, un byte recibido mientras se espera a SDRAM se
+    // perderia y desincronizaria un WRITE_BLOCK largo.
+    output wire rx_ready,
     output reg [7:0] tx_data,
     output reg tx_strobe,
     input tx_ready,
@@ -393,6 +400,36 @@ module monitor #(
     end
   endfunction
   assign busy = (state != STATE_IDLE);
+  // Estados que consumen exactamente un byte de la cola RX. Mantenerlo junto
+  // a la FSM hace que el adaptador de top.v no tenga que adivinar cuando un
+  // `rx_strobe` se atiende y cuando la maquina esta esperando a SDRAM/UART.
+  assign rx_ready =
+      state == STATE_IDLE ||
+      state == STATE_READ_REGISTER_ADDRESS ||
+      state == STATE_WRITE_ADDRESS_HIGH ||
+      state == STATE_WRITE_ADDRESS_2 ||
+      state == STATE_WRITE_ADDRESS_1 ||
+      state == STATE_WRITE_ADDRESS_LOW ||
+      state == STATE_WRITE_DATA ||
+      state == STATE_WRITE_WORD_DATA ||
+      state == STATE_READ_ADDRESS_HIGH ||
+      state == STATE_READ_ADDRESS_2 ||
+      state == STATE_READ_ADDRESS_1 ||
+      state == STATE_READ_ADDRESS_LOW ||
+      state == STATE_BLOCK_ADDRESS_HIGH ||
+      state == STATE_BLOCK_ADDRESS_2 ||
+      state == STATE_BLOCK_ADDRESS_1 ||
+      state == STATE_BLOCK_ADDRESS_LOW ||
+      state == STATE_BLOCK_LENGTH_HIGH ||
+      state == STATE_BLOCK_LENGTH_LOW ||
+      state == STATE_BLOCK_DISCARD ||
+      state == STATE_BLOCK_WRITE_DATA ||
+      state == STATE_SERIAL_SEND_LENGTH ||
+      state == STATE_SERIAL_SEND_DATA ||
+      state == STATE_SERIAL_RECV_MAX ||
+      state == STATE_INPUT_EVENTS_COUNT ||
+      state == STATE_INPUT_EVENTS_DATA ||
+      state == STATE_INPUT_PRESENCE_FLAGS;
 
   always @(posedge clk) begin
     tx_strobe <= 1'b0;
@@ -828,7 +865,7 @@ module monitor #(
         // The end address is exclusive, so a one-byte transfer at 0x01ffffff
         // is valid and ends exactly at 0x02000000.
         STATE_CHECK_BLOCK: begin
-          block_ok <= !(block_length == 0 || block_length > 16'd256 ||
+          block_ok <= !(block_length == 0 || (!block_is_write && block_length > 16'd256) ||
                         !block_range_valid({1'b0, mem_address}, block_end_address));
           state <= STATE_VALIDATE_BLOCK;
         end

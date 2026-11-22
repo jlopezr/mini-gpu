@@ -13,6 +13,7 @@ libres. Lo que se comprueba es la secuencia de comandos que el PC manda:
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
@@ -186,6 +187,14 @@ class FlowControlTest(unittest.TestCase):
 
 
 class SessionTest(unittest.TestCase):
+    def test_session_ejecuta_el_servicio_sin_segundo_puerto(self):
+        client = FakeClient()
+        service = mock.Mock()
+        run_session(client, FakeSource(
+            [{"event": "mouse", "buttons": 0, "dx": 0, "dy": 0}],
+            [{"event": "closed"}]), service=service)
+        service.assert_called_once_with()
+
     def test_al_salir_se_sueltan_las_teclas_y_se_quita_la_presencia(self):
         client = FakeClient(cpu_drain=0)
         fuente = FakeSource(

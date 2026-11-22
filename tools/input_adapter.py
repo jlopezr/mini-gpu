@@ -183,9 +183,13 @@ class InputAdapter:
         return words
 
 
-def run_session(client, source, status=None, home: bool = True) -> None:
+def run_session(client, source, status=None, service=None, home: bool = True) -> None:
     """Conecta, atiende a `source` hasta F12 o hasta cerrar la ventana, y
     desconecta. `source.poll(timeout)` devuelve la lista de eventos pendientes.
+
+    `service`, si existe, corre una vez por vuelta después de despachar INPUT.
+    Sirve para multiplexar otra operación del monitor (por ejemplo drenar la
+    UART de la CPU) sin abrir el puerto serie una segunda vez.
 
     Con `home`, y si la fuente dice dónde supone el ratón al empezar
     (`source.origin`), el puntero de la placa se lleva allí al conectar."""
@@ -204,6 +208,8 @@ def run_session(client, source, status=None, home: bool = True) -> None:
                 adapter.handle(event)
             if running and not adapter.pump() and adapter.pending:
                 time.sleep(PROBE_PERIOD)
+            if running and service is not None:
+                service()
             if status is not None:
                 status(adapter)
     except KeyboardInterrupt:

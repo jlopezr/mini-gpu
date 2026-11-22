@@ -618,7 +618,8 @@ def main() -> int:
                 address = parse_address(args.arguments[0])
                 source = Path(args.arguments[1])
                 data = source.read_bytes()
-                client.write_memory(address, data)
+                progress = protocolo.TransferProgress(len(data), stream=sys.stderr)
+                client.write_memory(address, data, progress)
                 print(f"Written {len(data)} byte(s) at address 0x{address:04x}")
             elif args.command == "read-block":
                 address = parse_address(args.arguments[0])

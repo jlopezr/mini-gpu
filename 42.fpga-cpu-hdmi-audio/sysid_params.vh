@@ -19,6 +19,6 @@
 `define SYSID_DEVICES            32'h0000_1A37
 `define SYSID_MEM_BASE           32'h0000_0000
 `define SYSID_MEM_SIZE           32'h0200_0000
-`define SYSID_MONITOR_VERSION    32'h0000_052A
+`define SYSID_MONITOR_VERSION    32'h0000_062A
 
 `endif
