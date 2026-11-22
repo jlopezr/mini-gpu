@@ -28,7 +28,7 @@ una carpeta crezca, se divide en subcarpetas (`include/gpu/`…), con los nombre
 | [`stdlib.h`](include/stdlib.h) | Utilidades (`atoi`, `abs`, `exit`) y heap freestanding (`mini_heap_init`, `malloc`, `free`, `calloc`, `realloc`). `exit` conserva su estado y ejecuta `HALT`. |
 | [`ctype.h`](include/ctype.h) y [`strings.h`](include/strings.h) | Utilidades ASCII (`toupper`, `tolower`, `isspace`, `isprint`, `isalpha`, `isdigit`) y extensiones POSIX (`bzero`, `strcasecmp`, `strncasecmp`). |
 | [`stdio.h`](include/stdio.h), [`console.h`](include/console.h) | Formatter mínimo (`printf`, `snprintf`) con salida serie por defecto; consola HDMI y espejo serie+consola como destinos explícitos. |
-| [`audio.h`](include/audio.h) | Ring PCM S16 estéreo a 48 kHz. El productor C publica `write_index`; el futuro dispositivo HDMI actualizará `read_index`. |
+| [`audio.h`](include/audio.h) | Ring PCM S16 estéreo a 48 kHz. El productor C publica `write_index` al DMA AUDIO y consulta su `read_index` por MMIO. |
 
 ## `src/`
 
@@ -42,7 +42,7 @@ una carpeta crezca, se divide en subcarpetas (`include/gpu/`…), con los nombre
 | [`string.c`](src/string.c) | Memoria y cadenas de `string.h`. Código de CPU | `string.h` |
 | [`stdlib.c`](src/stdlib.c) | Utilidades y heap con lista libre coalescente, inicializado sobre una arena del programa | `stdlib.h`, `string.h` |
 | [`stdio.c`](src/stdio.c) | Formatter y sinks de texto serie, consola HDMI o buffer | `stdio.h`, `console.h`, `mmio.h` |
-| [`audio.c`](src/audio.c) | Operaciones C89 del ring PCM, sin MMIO ni backend específico | `audio.h` |
+| [`audio.c`](src/audio.c) | Configuración MMIO y productor C del ring PCM para el DMA AUDIO | `audio.h`, `mmio.h` |
 | [`putpixel.inc`](src/putpixel.inc) | `putpixel` | `R1` = buffer trasero, `R24` = 640 |
 | [`drawline.inc`](src/drawline.inc) | `drawline`, Bresenham de ocho octantes | `putpixel.inc`, que incluye él solo |
 | [`sin256.inc`](src/sin256.inc) | `sin_table`, 256 entradas Q16.16 en `.rodata` | — |

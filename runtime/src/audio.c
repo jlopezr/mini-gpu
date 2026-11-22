@@ -1,38 +1,63 @@
-/* audio.c - operaciones C89 sobre el ring PCM de audio.h. */
+/* audio.c - productor C del ring PCM que consume el DMA HDMI. */
 #include <audio.h>
+#include <mmio.h>
 
-void audio_ring_init(audio_ring_t *ring, int16_t *samples, uint32_t frames) {
+static uint32_t audio_log2_frames(uint32_t frames) {
+    uint32_t log2 = 0;
+    if (frames < 16) return 0;
+    while ((frames & 1u) == 0) {
+        ++log2;
+        frames >>= 1;
+    }
+    return frames == 1 ? log2 : 0;
+}
+
+int audio_ring_init(audio_ring_t *ring, int16_t *samples, uint32_t frames) {
+    uint32_t log2 = audio_log2_frames(frames);
+    if (log2 < 4 || log2 > 20 || !(REG(SYSTEM_DEVICES) & DEV_AUDIO)) return 0;
     ring->samples = samples;
     ring->frames = frames;
     ring->read_index = 0;
     ring->write_index = 0;
+    /* Desactivar reinicia READ_CURSOR. Configuramos base y tamaño antes de
+     * activar el consumidor, para que no observe un anillo a medio cambiar. */
+    REG(AUDIO_CTRL) = 0;
+    REG(AUDIO_RING_BASE) = (uint32_t)samples;
+    REG(AUDIO_RING_LOG2) = log2;
+    REG(AUDIO_WRITE_CURSOR) = 0;
+    REG(AUDIO_CTRL) = MMIO_AUDIO_CTRL_ENABLE | MMIO_AUDIO_CTRL_CLEAR_STATS;
+    return 1;
 }
 
-uint32_t audio_ring_available(const audio_ring_t *ring) {
-    uint32_t read_index = ring->read_index;
+uint32_t audio_ring_available(audio_ring_t *ring) {
+    uint32_t read_index = REG(AUDIO_READ_CURSOR);
     uint32_t write_index = ring->write_index;
-    if (write_index >= read_index) return write_index - read_index;
-    return ring->frames - read_index + write_index;
+    uint32_t available = write_index - read_index;
+    ring->read_index = read_index;
+    return available <= ring->frames ? available : 0;
 }
 
-uint32_t audio_ring_free(const audio_ring_t *ring) {
+uint32_t audio_ring_free(audio_ring_t *ring) {
     if (ring->frames < 2) return 0;
     return ring->frames - audio_ring_available(ring) - 1;
 }
 
 uint32_t audio_ring_write(audio_ring_t *ring, const int16_t *frames, uint32_t count) {
-    uint32_t index;
+    uint32_t cursor;
     uint32_t copied;
     uint32_t free_frames = audio_ring_free(ring);
 
     if (count > free_frames) count = free_frames;
-    index = ring->write_index;
+    cursor = ring->write_index;
     for (copied = 0; copied < count; copied++) {
+        uint32_t index = cursor & (ring->frames - 1);
         ring->samples[index * AUDIO_CHANNELS] = frames[copied * AUDIO_CHANNELS];
         ring->samples[index * AUDIO_CHANNELS + 1] = frames[copied * AUDIO_CHANNELS + 1];
-        index++;
-        if (index == ring->frames) index = 0;
+        cursor++;
     }
-    ring->write_index = index;
+    /* Publicar después de todas las stores: el DMA puede leer ese frame en
+     * cuanto vea el cursor, no antes. */
+    ring->write_index = cursor;
+    REG(AUDIO_WRITE_CURSOR) = cursor;
     return count;
 }

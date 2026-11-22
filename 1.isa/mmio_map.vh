@@ -157,6 +157,21 @@
 `define MMIO_INPUT_TYPE_MOUSE_BUTTON       32'h0000_0001
 `define MMIO_INPUT_TYPE_MOUSE_MOVE         32'h0000_0002
 
+// ==== AUDIO, PCM HDMI (mmio.md §26) ======================================
+
+`define MMIO_AUDIO_ID_OFF           32'h0000_0000
+`define MMIO_AUDIO_VERSION_OFF      32'h0000_0004
+`define MMIO_AUDIO_CTRL_OFF         32'h0000_0008
+`define MMIO_AUDIO_RING_BASE_OFF    32'h0000_000C
+`define MMIO_AUDIO_RING_LOG2_OFF    32'h0000_0010
+`define MMIO_AUDIO_WRITE_CURSOR_OFF 32'h0000_0014
+`define MMIO_AUDIO_READ_CURSOR_OFF  32'h0000_0018
+`define MMIO_AUDIO_FIFO_STATUS_OFF  32'h0000_001C
+`define MMIO_AUDIO_UNDERRUNS_OFF    32'h0000_0020
+`define MMIO_AUDIO_SAMPLE_TICKS_OFF 32'h0000_0024
+`define MMIO_AUDIO_CTRL_ENABLE      32'h0000_0001
+`define MMIO_AUDIO_CTRL_CLEAR_STATS 32'h0000_0002
+
 // ==== Bloques de contadores (mmio.md §12.6) ==============================
 //
 // La disposicion vale para CPU PERFORMANCE y GPU PERFORMANCE, y para FABRIC y

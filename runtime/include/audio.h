@@ -1,9 +1,9 @@
 /* audio.h - ring PCM compartido entre el productor y el dispositivo de audio.
  *
  * El formato inicial de MiniGPU es siempre PCM firmado S16, estéreo
- * intercalado, a 48 kHz: { L0, R0, L1, R1, ... }. El dispositivo HDMI futuro
- * lee `read_index`; el programa publica frames completos avanzando
- * `write_index`. Se deja una ranura libre para distinguir lleno de vacío.
+ * intercalado, a 48 kHz: { L0, R0, L1, R1, ... }. Los cursores son absolutos:
+ * el índice físico se obtiene con `cursor & (frames - 1)`. El DMA HDMI lee el
+ * cursor y el productor publica frames completos avanzando `write_index`.
  */
 #ifndef MINI_AUDIO_H
 #define MINI_AUDIO_H
@@ -17,13 +17,15 @@
 typedef struct {
     int16_t *samples;
     uint32_t frames;
-    volatile uint32_t read_index;
-    volatile uint32_t write_index;
+    uint32_t read_index;
+    uint32_t write_index;
 } audio_ring_t;
 
-void audio_ring_init(audio_ring_t *ring, int16_t *samples, uint32_t frames);
-uint32_t audio_ring_available(const audio_ring_t *ring);
-uint32_t audio_ring_free(const audio_ring_t *ring);
+/* Configura el DMA AUDIO. `frames` ha de ser potencia de dos entre 16 y
+ * 1.048.576; devuelve 1 al activarlo y 0 si no es válido o no hay DEV_AUDIO. */
+int audio_ring_init(audio_ring_t *ring, int16_t *samples, uint32_t frames);
+uint32_t audio_ring_available(audio_ring_t *ring);
+uint32_t audio_ring_free(audio_ring_t *ring);
 uint32_t audio_ring_write(audio_ring_t *ring, const int16_t *frames, uint32_t count);
 
 #endif
