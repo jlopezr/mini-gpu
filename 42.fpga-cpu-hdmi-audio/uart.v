@@ -29,6 +29,39 @@
   * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
   * THE SOFTWARE.
   */
+// Genera un pulso medio exactamente a TICK_HZ sin exigir que CLOCK_HZ/TICK_HZ
+// sea entero. El acumulador reparte los ciclos sobrantes (a 50 MHz y 3 Mbaud,
+// TX alterna 16/17 ciclos; RX x4, 4/5), en vez de acumular error de fase.
+module baud_tick #(
+    parameter integer CLOCK_HZ = 50_000_000,
+    parameter integer TICK_HZ = 250_000
+) (
+    input wire clk,
+    input wire reset,
+    output reg tick
+);
+  reg [31:0] phase;
+
+  generate
+    if (TICK_HZ <= 0 || TICK_HZ >= CLOCK_HZ) begin : g_rate_check
+      BAUD_tick_rate_must_be_between_zero_and_clock guard ();
+    end
+  endgenerate
+
+  always @(posedge clk) begin
+    if (reset) begin
+      phase <= 32'd0;
+      tick <= 1'b0;
+    end else if (phase >= CLOCK_HZ - TICK_HZ) begin
+      phase <= phase + TICK_HZ - CLOCK_HZ;
+      tick <= 1'b1;
+    end else begin
+      phase <= phase + TICK_HZ;
+      tick <= 1'b0;
+    end
+  end
+endmodule
+
 module uart_tx (
     input clk,
     input reset,
@@ -38,16 +71,17 @@ module uart_tx (
     input data_strobe
 );
 
-  parameter DIVISOR = 100;
+  parameter integer CLOCK_HZ = 50_000_000;
+  parameter integer BAUD_HZ = 250_000;
 
   wire baud_x1;
 
-  divide_by_n #(
-      .N(DIVISOR)
+  baud_tick #(
+      .CLOCK_HZ(CLOCK_HZ), .TICK_HZ(BAUD_HZ)
   ) baud_x1_div (
       .clk  (clk),
       .reset(reset),
-      .out  (baud_x1)
+      .tick (baud_x1)
   );
 
   reg [7+1+1:0] shiftreg;
@@ -91,16 +125,17 @@ module uart_rx (
     output reg data_strobe
 );
 
-  parameter DIVISOR = 25;  // should the 1/4 the uart_tx divisor
+  parameter integer CLOCK_HZ = 50_000_000;
+  parameter integer BAUD_HZ = 250_000;
 
   wire baud_x4;
 
-  divide_by_n #(
-      .N(DIVISOR)
+  baud_tick #(
+      .CLOCK_HZ(CLOCK_HZ), .TICK_HZ(BAUD_HZ * 4)
   ) baud_x4_div (
       .clk  (clk),
       .reset(reset),
-      .out  (baud_x4)
+      .tick (baud_x4)
   );
 
   // Clock crossing into clk domain
@@ -166,27 +201,11 @@ module uart (
     output txd_ready
 );
 
-  // TODO: RX and TX could share a single baud-rate divider.
-  parameter DIVISOR = 40;  // must be divisible by 4 for rx clock
-
-  /*
-   * El requisito de arriba era solo un comentario, y eso costo un enlace que
-   * fallaba la mitad de las veces: con DIVISOR=50 la recepcion se alimenta con
-   * 50/4 = 12 en lugar de 12,5 y queda un 4,2 % rapida. No lo detecta ningun
-   * banco de pruebas, porque ninguno instancia esta UART.
-   *
-   * Instanciar un modulo inexistente convierte el descuido en un error de
-   * elaboracion, tanto en iverilog como en yosys. El nombre del modulo es el
-   * mensaje de error.
-   */
-  generate
-    if (DIVISOR % 4 != 0) begin : g_divisor_check
-      DIVISOR_must_be_divisible_by_4 guard ();
-    end
-  endgenerate
+  parameter integer CLOCK_HZ = 50_000_000;
+  parameter integer BAUD_HZ = 250_000;
 
   uart_rx #(
-      .DIVISOR(DIVISOR / 4)
+      .CLOCK_HZ(CLOCK_HZ), .BAUD_HZ(BAUD_HZ)
   ) rx (
       .clk(clk),
       .reset(reset),
@@ -196,7 +215,7 @@ module uart (
   );
 
   uart_tx #(
-      .DIVISOR(DIVISOR)
+      .CLOCK_HZ(CLOCK_HZ), .BAUD_HZ(BAUD_HZ)
   ) tx (
       .clk(clk),
       .reset(reset),

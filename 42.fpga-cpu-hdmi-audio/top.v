@@ -29,19 +29,11 @@ module top (
   // segmentaba el pipeline; nextpnr lo cierra a ~61). La SDRAM sigue en
   // `clk_mem` a 100 MHz y el video en su propio reloj de pixel.
   //
-  // El divisor UART tiene que cumplir DOS condiciones a la vez:
-  //
-  //   1. Multiplo de 4. `uart.v` alimenta la recepcion con DIVISOR/4 porque
-  //      sobremuestrea 4 veces, y la division es entera.
-  //   2. Un baudio que el FTDI sepa generar exacto.
-  //
-  // Con 50 MHz, divisor 200 deja los mismos 250 kbaud de antes, exactos en el
-  // FTDI (3 MHz / 12): el monitor y las herramientas no cambian. (1 Mbaud
-  // pediria divisor 50 y romperia (1).)
+  // `uart.v` usa acumuladores fraccionales: TX emite BAUD y RX sobremuestrea
+  // 4*BAUD sin exigir divisores enteros. A 3 Mbaud desde 50 MHz reparte 16/17
+  // ciclos por bit en TX y 4/5 en RX; el FT231X lo soporta exactamente.
   localparam integer CLK_FREQ_HZ = 50_000_000;
-  localparam integer UART_CLOCKS_PER_BIT = 200;
-  localparam integer UART_MAX_BAUD = 250_000;
-  localparam integer UART_DIVISOR = UART_CLOCKS_PER_BIT;
+  localparam integer UART_BAUD_HZ = 3_000_000;
 
   wire clk, pll_locked;
   pll_cpu pll_i(.clkin(clk_25mhz), .clkout0(clk), .locked(pll_locked));
@@ -93,7 +85,7 @@ module top (
 
   wire [7:0] uart_rx_data, uart_tx_data;
   wire uart_rx_strobe, uart_tx_strobe, uart_tx_ready;
-  uart #(.DIVISOR(UART_DIVISOR)) uart_i(
+  uart #(.CLOCK_HZ(CLK_FREQ_HZ), .BAUD_HZ(UART_BAUD_HZ)) uart_i(
       .clk(clk), .reset(reset), .serial_rxd(ftdi_txd), .serial_txd(ftdi_rxd),
       .rxd(uart_rx_data), .rxd_strobe(uart_rx_strobe),
       .txd(uart_tx_data), .txd_strobe(uart_tx_strobe), .txd_ready(uart_tx_ready));
@@ -118,7 +110,8 @@ module top (
   wire [7:0] mem_write_data, mem_read_data, last_command;
   wire [31:0] mem_read_word;   // la misma lectura sin trocear, para READ_WORD
   wire [31:0] mem_write_word;  // la palabra entera, para WRITE_WORD
-  wire mem_write_enable, mem_write_word_enable;
+  wire [127:0] mem_write_line;
+  wire mem_write_enable, mem_write_word_enable, mem_write_line_enable;
   wire mem_read_enable, mem_ready, mem_error, monitor_busy;
   wire cpu_run_request, cpu_halt_request, cpu_step_request, cpu_reset_request;
   wire cpu_halted, cpu_error, cpu_instruction_retired;
@@ -176,6 +169,8 @@ module top (
       .mem_write_enable(mem_write_enable),
       .mem_write_word(mem_write_word),
       .mem_write_word_enable(mem_write_word_enable),
+      .mem_write_line(mem_write_line),
+      .mem_write_line_enable(mem_write_line_enable),
       .mem_read_enable(mem_read_enable),
       .mem_read_data(mem_read_data), .mem_read_word(mem_read_word), .mem_ready(mem_ready), .mem_error(mem_error),
       .cpu_run_request(cpu_run_request), .cpu_halt_request(cpu_halt_request),
@@ -201,7 +196,9 @@ module top (
   reg [31:0] adapter_monitor_address;
   reg [7:0] adapter_monitor_write_data;
   reg [31:0] adapter_monitor_write_word;
-  reg adapter_monitor_write_enable, adapter_monitor_write_word_enable;
+  reg [127:0] adapter_monitor_write_line;
+  reg adapter_monitor_write_enable, adapter_monitor_write_word_enable,
+      adapter_monitor_write_line_enable;
   reg adapter_monitor_read_enable;
   wire [7:0] adapter_monitor_read_data;
   wire [31:0] adapter_monitor_read_word;   // la misma lectura sin trocear
@@ -214,8 +211,10 @@ module top (
       adapter_monitor_address <= 32'h0000_0000;
       adapter_monitor_write_data <= 8'h00;
       adapter_monitor_write_word <= 32'h0000_0000;
+      adapter_monitor_write_line <= 128'd0;
       adapter_monitor_write_enable <= 1'b0;
       adapter_monitor_write_word_enable <= 1'b0;
+      adapter_monitor_write_line_enable <= 1'b0;
       adapter_monitor_read_enable <= 1'b0;
       registered_mem_read_data <= 8'h00;
       registered_mem_read_word <= 32'h0000_0000;
@@ -225,8 +224,10 @@ module top (
       adapter_monitor_address <= mem_address;
       adapter_monitor_write_data <= mem_write_data;
       adapter_monitor_write_word <= mem_write_word;
+      adapter_monitor_write_line <= mem_write_line;
       adapter_monitor_write_enable <= mem_write_enable;
       adapter_monitor_write_word_enable <= mem_write_word_enable;
+      adapter_monitor_write_line_enable <= mem_write_line_enable;
       adapter_monitor_read_enable <= mem_read_enable;
       registered_mem_read_data <= adapter_monitor_read_data;
       registered_mem_read_word <= adapter_monitor_read_word;
@@ -506,6 +507,8 @@ module top (
       .mem_write_enable(adapter_monitor_write_enable),
       .mem_write_word(adapter_monitor_write_word),
       .mem_write_word_enable(adapter_monitor_write_word_enable),
+      .mem_write_line(adapter_monitor_write_line),
+      .mem_write_line_enable(adapter_monitor_write_line_enable),
       .mem_read_enable(adapter_monitor_read_enable),
       .mem_read_data(adapter_monitor_read_data),.mem_read_word(adapter_monitor_read_word),
       .mem_ready(adapter_monitor_ready), .mem_error(adapter_monitor_error),

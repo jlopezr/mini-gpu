@@ -145,6 +145,8 @@ module monitor #(
     // ellos.
     output reg [31:0] mem_write_word,
     output reg mem_write_word_enable,
+    output reg [127:0] mem_write_line,
+    output reg mem_write_line_enable,
     output reg mem_read_enable,
     input [7:0] mem_read_data,
     // La MISMA lectura sin trocear, para READ_WORD. Va al lado y no en lugar de
@@ -303,6 +305,10 @@ module monitor #(
   localparam [5:0] STATE_INPUT_PRESENCE_FLAGS = 6'd47;
   // Veredicto del bloque registrado antes de actuar (ver STATE_CHECK_BLOCK).
   localparam [5:0] STATE_CHECK_BLOCK = 6'd48;
+  localparam [5:0] STATE_BLOCK_WRITE_SELECT = 6'd49;
+  localparam [5:0] STATE_BLOCK_WRITE_LINE_DATA = 6'd50;
+  localparam [5:0] STATE_BLOCK_WRITE_LINE_ISSUE = 6'd51;
+  localparam [5:0] STATE_BLOCK_WAIT_LINE_WRITE = 6'd52;
   // No se emite a1 hasta saber que TODOS los bytes son validos: ff dentro
   // del payload es un dato legitimo, no un marcador de error. Sin reset del
   // array para permitir inferir RAM; solo se leen los bytes ya capturados.
@@ -330,6 +336,8 @@ module monitor #(
   reg block_is_write;
   reg [15:0] block_length;
   reg [15:0] block_remaining;
+  reg [127:0] block_write_line;
+  reg [3:0] block_write_line_index;
   // block_remaining == 1, REGISTRADO. Se calcula un ciclo antes, al cargar o decrementar el
   // contador, para que la comparacion de 16 bits no caiga delante de los enables de state,
   // de response_* y del incremento de mem_address: en Diamond ese era el camino critico de
@@ -424,6 +432,7 @@ module monitor #(
       state == STATE_BLOCK_LENGTH_LOW ||
       state == STATE_BLOCK_DISCARD ||
       state == STATE_BLOCK_WRITE_DATA ||
+      state == STATE_BLOCK_WRITE_LINE_DATA ||
       state == STATE_SERIAL_SEND_LENGTH ||
       state == STATE_SERIAL_SEND_DATA ||
       state == STATE_SERIAL_RECV_MAX ||
@@ -435,6 +444,7 @@ module monitor #(
     tx_strobe <= 1'b0;
     mem_write_enable <= 1'b0;
     mem_write_word_enable <= 1'b0;
+    mem_write_line_enable <= 1'b0;
     mem_read_enable <= 1'b0;
     cpu_run_request <= 1'b0;
     cpu_halt_request <= 1'b0;
@@ -455,6 +465,8 @@ module monitor #(
       mem_write_enable <= 1'b0;
       mem_write_word <= 32'h0000_0000;
       mem_write_word_enable <= 1'b0;
+      mem_write_line <= 128'd0;
+      mem_write_line_enable <= 1'b0;
       mem_read_enable <= 1'b0;
       cpu_run_request <= 1'b0;
       cpu_halt_request <= 1'b0;
@@ -469,6 +481,8 @@ module monitor #(
       block_index <= 8'd0;
       block_length <= 16'd0;
       block_remaining <= 16'd0;
+      block_write_line <= 128'd0;
+      block_write_line_index <= 4'd0;
       block_last <= 1'b0;
       block_end_address <= 33'h000000000;
       block_ok <= 1'b0;
@@ -882,7 +896,7 @@ module monitor #(
               state <= (block_is_write && block_length != 0)
                   ? STATE_BLOCK_DISCARD : STATE_RESPOND;
             end else if (block_is_write) begin
-              state <= STATE_BLOCK_WRITE_DATA;
+              state <= STATE_BLOCK_WRITE_SELECT;
             end else begin
               state <= STATE_BLOCK_READ_REQUEST;
             end
@@ -894,11 +908,59 @@ module monitor #(
             if (block_last) state <= STATE_RESPOND;
           end
         end
+        // El prefijo/sufijo desalineado se escribe por bytes; el tramo central
+        // se empaqueta en lineas de 16 B para activar el bus SDRAM completo.
+        STATE_BLOCK_WRITE_SELECT: begin
+          if (mem_address[3:0] == 4'd0 && block_remaining >= 16'd16) begin
+            block_write_line_index <= 4'd0;
+            state <= STATE_BLOCK_WRITE_LINE_DATA;
+          end else begin
+            state <= STATE_BLOCK_WRITE_DATA;
+          end
+        end
         STATE_BLOCK_WRITE_DATA: begin
           if (rx_strobe) begin
             mem_write_data <= rx_data;
             mem_write_enable <= 1'b1;
             state <= STATE_BLOCK_WAIT_WRITE;
+          end
+        end
+        STATE_BLOCK_WRITE_LINE_DATA: begin
+          if (rx_strobe) begin
+            block_write_line[block_write_line_index * 8 +: 8] <= rx_data;
+            if (block_write_line_index == 4'd15)
+              state <= STATE_BLOCK_WRITE_LINE_ISSUE;
+            else
+              block_write_line_index <= block_write_line_index + 1'b1;
+          end
+        end
+        // Se emite despues del byte 15 para que la asignacion no bloqueante de
+        // la linea ya sea visible, igual que WRITE_WORD.
+        STATE_BLOCK_WRITE_LINE_ISSUE: begin
+          mem_write_line <= block_write_line;
+          mem_write_line_enable <= 1'b1;
+          state <= STATE_BLOCK_WAIT_LINE_WRITE;
+        end
+        STATE_BLOCK_WAIT_LINE_WRITE: begin
+          if (mem_ready) begin
+            if (mem_error) begin
+              response_byte_0 <= RSP_ERROR;
+              response_length <= 3'd1;
+              response_index <= 3'd0;
+              response_done_state <= STATE_IDLE;
+              state <= STATE_RESPOND;
+            end else if (block_remaining == 16'd16) begin
+              response_byte_0 <= RSP_WRITE_BLOCK;
+              response_length <= 3'd1;
+              response_index <= 3'd0;
+              response_done_state <= STATE_IDLE;
+              state <= STATE_RESPOND;
+            end else begin
+              mem_address <= mem_address + 16'd16;
+              block_remaining <= block_remaining - 16'd16;
+              block_last <= ((block_remaining - 16'd16) == 16'd1);
+              state <= STATE_BLOCK_WRITE_SELECT;
+            end
           end
         end
         STATE_BLOCK_WAIT_WRITE: begin
@@ -921,7 +983,7 @@ module monitor #(
               mem_address <= mem_address + 1'b1;
               block_remaining <= block_remaining - 1'b1;
             block_last <= (block_remaining == 16'd2);
-              state <= STATE_BLOCK_WRITE_DATA;
+              state <= STATE_BLOCK_WRITE_SELECT;
             end
           end
         end

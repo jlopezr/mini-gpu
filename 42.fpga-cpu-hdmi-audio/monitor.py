@@ -11,8 +11,9 @@ from pathlib import Path
 import serial
 
 # Prueba a 25 MHz: divisor UART 100 para cumplir el sobremuestreo x4 y dar un
-# baudrate exacto en FTDI (3 MHz / 12). Ver el comentario de `top.v`.
-BAUDRATE = 250_000
+# Baudrate maximo del FT231X; el tick fraccional de `uart.v` lo obtiene desde
+# el reloj de 50 MHz sin redondear el divisor. Ver `top.v`.
+BAUDRATE = 3_000_000
 DEFAULT_TIMEOUT = 1.0
 MAX_ADDRESS = 0x01FF_FFFF
 # Espacio MMIO v2 (1.isa/mmio.md §2): bloques de 64 KiB, separados por

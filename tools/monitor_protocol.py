@@ -48,10 +48,10 @@ MAX_BLOCK_SIZE = 256
 # escribe el flujo UART directamente a memoria y desde protocolo 6 acepta el
 # máximo que cabe en su longitud de 16 bits.
 # WRITE_BLOCK del protocolo 6 admite hasta 65535 bytes. La FIFO RX de la 42
-# absorbe pausas del bus, pero el escritor SDRAM tiene un rendimiento sostenido
-# inferior a la UART; 2 KiB mantiene el desfase de cada paquete por debajo de
-# la capacidad de la FIFO sin reintroducir el coste de ACK de los 256 B.
-MAX_WRITE_BLOCK_SIZE = 2048
+# absorbe pausas del bus. El escritor por lineas de 128 bits drena a mas de
+# 3 Mbaud. 8 KiB esta validado: amortiza la latencia de ACK sin desbordar la
+# FIFO RX de 2 KiB; 16 KiB no es estable con esa FIFO.
+MAX_WRITE_BLOCK_SIZE = 8 * 1024
 
 
 class TransferProgress:
