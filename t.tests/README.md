@@ -828,7 +828,14 @@ consulta con `prototype-report` o en `tools/capabilities.json`:
 ```text
 SKIP video-band [sim-cpu]: missing frame_capture
 SKIP dma-fill-copy [fpga-cpu]: missing dma_device
+SKIP gpu-mandelbrot [fpga-gpu]: expected dump outside memory map: 0x100000 + 4 bytes; available: ...
+SKIP r0-hardwired-zero [fpga-sys]: unobservable warp pc, warp active_mask, lane registers
 ```
+
+Las otras razones usan el mismo estilo (inglés, una línea): `needs simulator (SIMT
+depths)`, `unobservable fault.address`, `video is CPU-only`, `workgroup_id over 32
+bits`, `bad launch: ...`. Lo que cada GPU no puede observar y por qué está en
+`backend-fpga-sys.md`, no en el mensaje.
 
 Si el caso se pide **por ruta explícita**, en cambio, no se omite: se considera
 un error. Pedir un caso concreto y que se salte en silencio sería peor.

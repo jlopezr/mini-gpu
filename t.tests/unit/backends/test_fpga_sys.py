@@ -230,8 +230,7 @@ class IncompatibilidadTest(unittest.TestCase):
     def test_lo_que_el_rtl_no_expone_se_omite_con_motivo(self):
         caso = self._caso("cases-gpu/alu/r0-hardwired-zero/test.json")
         motivo = fpga_sys.incompatibility(caso, "mk2")
-        self.assertIn("registros de las lanes", motivo)
-        self.assertIn("PC final", motivo)
+        self.assertEqual("unobservable warp pc, warp active_mask, lane registers", motivo)
 
     def test_un_caso_solo_de_memoria_se_ejecuta(self):
         caso = self._caso("cases-gpu/programs/mandelbrot-packed/test.json")

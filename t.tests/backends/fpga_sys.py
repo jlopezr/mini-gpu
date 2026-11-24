@@ -90,9 +90,9 @@ PERF_RETIRED = MMIO_GPU_PERF_BASE + 0x04
 
 # Observaciones que el RTL de hoy no deja leer, y cómo se llaman para el motivo.
 _UNOBSERVABLE = (
-    (re.compile(r"^warp\[\d+\]\.pc$"), "el PC final de los warps"),
-    (re.compile(r"^warp\[\d+\]\.active_mask$"), "la máscara de lanes viva de los warps"),
-    (re.compile(r"^warp\[\d+\]\.lane\[\d+\]\.R\d+$"), "los registros de las lanes"),
+    (re.compile(r"^warp\[\d+\]\.pc$"), "warp pc"),
+    (re.compile(r"^warp\[\d+\]\.active_mask$"), "warp active_mask"),
+    (re.compile(r"^warp\[\d+\]\.lane\[\d+\]\.R\d+$"), "lane registers"),
 )
 
 
@@ -164,9 +164,9 @@ def incompatibility(case: dict, version: str = DEFAULT_VERSION) -> str | None:
     """Rechaza antes de abrir el puerto lo que esta GPU no puede comprobar."""
     config = VERSIONS[version]
     if case.get("simulator_options"):
-        return "las profundidades SIMT del caso requieren el simulador"
+        return "needs simulator (SIMT depths)"
     if "atomic_warp_faults" in case.get("requires", []):
-        return "el caso exige fallos atómicos por warp; el RTL permite efectos parciales"
+        return "missing atomic_warp_faults (no RTL has it)"
     available = capabilities(version)
     missing = [name for name in case.get("requires", []) if name not in available]
     if missing:
@@ -174,7 +174,7 @@ def incompatibility(case: dict, version: str = DEFAULT_VERSION) -> str | None:
     # El vídeo es de la CPU: la GPU de esta carpeta no es maestro de MMIO.
     if (case.get("run_until") or case["expected"].get("video") is not None
             or case["expected"].get("frame") is not None):
-        return "el vídeo es de la CPU; esta GPU no es maestro de MMIO"
+        return "video is CPU-only (GPU is not an MMIO master)"
     monitor_path = _REPOSITORY / config["monitor_path"]
     monitor = _load_module(f"gpu_core_monitor_{version}_for_regions", monitor_path)
     reason = board.region_incompatibility(case, monitor.ARCHITECTURAL_REGIONS)
@@ -185,20 +185,19 @@ def incompatibility(case: dict, version: str = DEFAULT_VERSION) -> str | None:
         "fault.address" in observations
         and case["expected"]["error_code"] == ERROR_MEMORY_ACCESS
     ):
-        return "el monitor no expone la dirección efectiva de un fallo"
+        return "unobservable fault.address"
     unavailable = []
     for pattern, name in _UNOBSERVABLE:
         if any(pattern.match(key) for key in observations) and name not in unavailable:
             unavailable.append(name)
     if unavailable:
-        return (f"el RTL de {version} no expone {' ni '.join(unavailable)} "
-                "(GPU SIMT DEBUG solo da instrucciones retiradas y el primer fallo)")
+        return f"unobservable {', '.join(unavailable)}"
     try:
         warps = _case_warps(case["warp_config"], architectural_size(monitor))
         if any(w.workgroup_id > 0xFFFF_FFFF for w in warps):
-            return "workgroup_id no cabe en 32 bits"
+            return "workgroup_id over 32 bits"
     except (ValueError, TypeError) as error:
-        return f"lanzamiento incompatible con FPGA: {error}"
+        return f"bad launch: {error}"
     return None
 
 
