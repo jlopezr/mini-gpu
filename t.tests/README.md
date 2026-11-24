@@ -833,8 +833,7 @@ SKIP r0-hardwired-zero [fpga-sys]: unobservable warp pc, warp active_mask, lane 
 ```
 
 Las otras razones usan el mismo estilo (inglés, una línea): `needs simulator (SIMT
-depths)`, `unobservable fault.address`, `video is CPU-only`, `workgroup_id over 32
-bits`, `bad launch: ...`. Lo que cada GPU no puede observar y por qué está en
+depths)`, `unobservable fault.address`, `workgroup_id over 32 bits`, `bad launch: ...`. Lo que cada GPU no puede observar y por qué está en
 `backend-fpga-sys.md`, no en el mensaje.
 
 Si el caso se pide **por ruta explícita**, en cambio, no se omite: se considera

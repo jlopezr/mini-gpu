@@ -165,16 +165,13 @@ def incompatibility(case: dict, version: str = DEFAULT_VERSION) -> str | None:
     config = VERSIONS[version]
     if case.get("simulator_options"):
         return "needs simulator (SIMT depths)"
-    if "atomic_warp_faults" in case.get("requires", []):
-        return "missing atomic_warp_faults (no RTL has it)"
     available = capabilities(version)
     missing = [name for name in case.get("requires", []) if name not in available]
     if missing:
         return f"missing {', '.join(missing)}"
-    # El vídeo es de la CPU: la GPU de esta carpeta no es maestro de MMIO.
-    if (case.get("run_until") or case["expected"].get("video") is not None
-            or case["expected"].get("frame") is not None):
-        return "video is CPU-only (GPU is not an MMIO master)"
+    # El vídeo es de la CPU (la GPU de esta carpeta no es maestro de MMIO), pero
+    # no hace falta comprobarlo aquí: el runner exige `video` o `frame_capture`
+    # a un caso que espere vídeo o use run_until.swap, y esta GPU no los tiene.
     monitor_path = _REPOSITORY / config["monitor_path"]
     monitor = _load_module(f"gpu_core_monitor_{version}_for_regions", monitor_path)
     reason = board.region_incompatibility(case, monitor.ARCHITECTURAL_REGIONS)

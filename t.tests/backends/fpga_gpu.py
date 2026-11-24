@@ -99,11 +99,9 @@ def incompatibility(case: dict, version: str = DEFAULT_VERSION) -> str | None:
     config = VERSIONS[version]
     if case.get('simulator_options'):
         return 'needs simulator (SIMT depths)'
-    # Antes de la comprobacion general: `atomic_warp_faults` no le falta a una
-    # version, le falta a TODO el RTL, y su motivo lo explica. Dejarlo caer en
-    # el caso general diria "sin atomic_warp_faults" sin decir por que.
-    if 'atomic_warp_faults' in case.get('requires', []):
-        return 'missing atomic_warp_faults (no RTL has it)'
+    # `atomic_warp_faults` tambien sale por aqui (`missing atomic_warp_faults`):
+    # no le falta a una version sino a todo el RTL, y el porque esta en su
+    # comentario de tools/capabilities.json.
     # Igual que en `fpga_cpu.py`. Faltaba aqui: mientras `cases-gpu` fue el unico
     # origen de casos para placa, ninguno pedia una capacidad opcional y el
     # hueco no daba la cara. Con `cases-shared` si: `shared-double-buffer`
