@@ -21,9 +21,11 @@ typedef struct {
     uint32_t write_index;
 } audio_ring_t;
 
-/* Configura el DMA AUDIO. `frames` ha de ser potencia de dos entre 16 y
- * 1.048.576; devuelve 1 al activarlo y 0 si no es válido o no hay DEV_AUDIO. */
+/* Configura el ring del DMA AUDIO, pero deja el consumidor parado. `frames` ha
+ * de ser potencia de dos entre 16 y 1.048.576; devuelve 1 si es válido y hay
+ * DEV_AUDIO. El productor debe publicar una precarga y llamar a start(). */
 int audio_ring_init(audio_ring_t *ring, int16_t *samples, uint32_t frames);
+void audio_ring_start(audio_ring_t *ring);
 uint32_t audio_ring_available(audio_ring_t *ring);
 uint32_t audio_ring_free(audio_ring_t *ring);
 uint32_t audio_ring_write(audio_ring_t *ring, const int16_t *frames, uint32_t count);

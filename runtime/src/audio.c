@@ -20,13 +20,18 @@ int audio_ring_init(audio_ring_t *ring, int16_t *samples, uint32_t frames) {
     ring->read_index = 0;
     ring->write_index = 0;
     /* Desactivar reinicia READ_CURSOR. Configuramos base y tamaño antes de
-     * activar el consumidor, para que no observe un anillo a medio cambiar. */
+     * publicar muestras; el llamador activa el consumidor con start() solo
+     * cuando ya ha creado un colchón PCM real. */
     REG(AUDIO_CTRL) = 0;
     REG(AUDIO_RING_BASE) = (uint32_t)samples;
     REG(AUDIO_RING_LOG2) = log2;
     REG(AUDIO_WRITE_CURSOR) = 0;
-    REG(AUDIO_CTRL) = MMIO_AUDIO_CTRL_ENABLE | MMIO_AUDIO_CTRL_CLEAR_STATS;
     return 1;
+}
+
+void audio_ring_start(audio_ring_t *ring) {
+    (void)ring;
+    REG(AUDIO_CTRL) = MMIO_AUDIO_CTRL_ENABLE | MMIO_AUDIO_CTRL_CLEAR_STATS;
 }
 
 uint32_t audio_ring_available(audio_ring_t *ring) {
