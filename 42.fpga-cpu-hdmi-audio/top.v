@@ -663,7 +663,7 @@ module top (
       .read_cursor(audio_dma_read_cursor), .fifo_level({7'd0, audio_fifo_level}), .fifo_empty(audio_fifo_level == 0), .underruns(audio_underruns_pix), .sample_ticks(audio_sample_ticks_clk), .asp_packets(hdmi_asp_packets_clk), .asp_overruns(hdmi_asp_overruns_clk), .acr_n(hdmi_acr_n), .acr_cts(hdmi_acr_cts), .acr_header(hdmi_acr_header), .acr_sub_0(hdmi_acr_sub_0),
       .clear_underruns(audio_clear_underruns));
   audio_dma audio_dma_i(
-      .clk(clk), .reset(reset), .enabled(audio_enabled), .wb_dirty(wb_dirty),
+      .clk(clk), .reset(reset), .enabled(audio_enabled),
       .ring_base(audio_ring_base), .ring_log2_frames(audio_ring_log2_frames),
       .write_cursor(audio_write_cursor), .read_cursor(audio_dma_read_cursor),
       .req_valid(audio_req_valid), .req_ready(audio_req_ready), .req_write(audio_req_write),
