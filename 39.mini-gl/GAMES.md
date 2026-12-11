@@ -3,7 +3,7 @@
 1. Pong
 2. Galaga
 3. Pacman
-4. Rick Dangerous
+4. Rick Dangerous / Goody
 5. Mario Bros
 6. Outrun / Travel through time (Travel Unlimited)
 7. Street Fighter
@@ -14,3 +14,4 @@
 12. Comanche
 
 13. Fix it Felix
+14. La abadia del crimen
