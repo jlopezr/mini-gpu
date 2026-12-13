@@ -75,6 +75,10 @@ MG3_DEFS := $(if $(filter 1,$(FIXED)),-D MGR_FIXED_GEOMETRY=1 -D MGR_FIXED_DEPTH
 HDRS = $(foreach dir,$(INCLUDE_DIRS),$(wildcard $(dir)/*.h))
 
 SKETCHES = shapes pattern bounce trail paint
+# Sketches 2D de otra carpeta (p. ej. un submódulo privado), con los mismos objetivos:
+#   make EXTRA_SKETCH_DIR=/ruta/absoluta EXTRA_SKETCHES="uno dos" sdl-uno
+EXTRA_SKETCHES ?=
+SKETCHES += $(EXTRA_SKETCHES)
 SKETCHES3D = rotating_cube boxes colored_cube tie_fighter x_wing tanks skimmer racer
 
 # 2D: MiniGL + Processing + raster, con los renderers de las tres versiones.
@@ -140,7 +144,7 @@ help:
 # ---------------------------------------------------------------------------
 
 # Un .o por .c, venga de la carpeta que venga (no hay dos .c con el mismo nombre).
-vpath %.c $(INCLUDE_DIRS) apps examples tests
+vpath %.c $(INCLUDE_DIRS) apps examples tests $(EXTRA_SKETCH_DIR)
 
 build:
 	mkdir -p build
@@ -258,6 +262,10 @@ $(SKETCHES3D:%=sdl-%): sdl-%: build/%-sdl
 # El driver minigpu.c va primero porque lleva main.
 $(MG)/%.bin: examples/%.c src/platform/minigpu.c $(MINIGPU_SRCS) $(HDRS) $(LIBC_DEPS)
 	$(BUILD_C) src/platform/minigpu.c $< $(MINIGPU_SRCS) $(LIBC) $(INCLUDES) -D MGL_VERSION=$(MV) --output-dir $(MG)/$* -o $@
+ifdef EXTRA_SKETCH_DIR
+$(MG)/%.bin: $(EXTRA_SKETCH_DIR)/%.c src/platform/minigpu.c $(MINIGPU_SRCS) $(HDRS) $(LIBC_DEPS)
+	$(BUILD_C) src/platform/minigpu.c $< $(MINIGPU_SRCS) $(LIBC) $(INCLUDES) -D MGL_VERSION=$(MV) --output-dir $(MG)/$* -o $@
+endif
 # 3D: el renderer de referencia en la CPU de MiniGPU, con las mismas fuentes que en el host.
 $(MG3)/%.bin: examples/%.c src/platform/minigpu.c $(MINIGPU3D_SRCS) $(HDRS) $(LIBC_DEPS)
 	$(BUILD_C) src/platform/minigpu.c $< $(MINIGPU3D_SRCS) $(LIBC) $(INCLUDES) $(MG3_DEFS) --output-dir $(MG3)/$* -o $@
