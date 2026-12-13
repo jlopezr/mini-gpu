@@ -16,18 +16,24 @@ D=t.tests/cases-cpu-gpu/dma/bench-dma/bench_dma.asm  # CPU y GPU, 15,9 M instruc
 /usr/bin/time -p python3 tools/sim-sys $D --backend codon --run-limit 100000000
 ```
 
-Sin `--backend codon` y con PyPy (`uv python find pypy`) se mide el motor Python.
+Con `--backend python` y PyPy (`uv python find pypy`) se mide el motor Python
+(sin `--backend`, `auto` usa Codon si está instalado).
 Compara además el framebuffer (`cmp`) y la salida con las de antes del cambio, y
 pasa las pruebas de los prototipos 11, 23, 24, 25 y 32, con
 `RUN_SLOW=1 RUN_CODON=1 tools/test --prototype 32 --full`, que comparan con
 Python el estado completo.
 
-Medidas actuales (2026-10-31, macOS ARM64, Codon 0.20.5, PyPy 3.11):
+Medidas actuales (2026-12-13, macOS ARM64, Codon 0.20.9, PyPy 3.11):
 
 | Carga | PyPy | Codon |
 |---|---:|---:|
-| `boxes.bin`, 12 swaps | 2,5 s | 0,57 s |
-| `dma-bench` | 8,3 s | 1,4 s |
+| `boxes.bin`, 12 swaps (13,7 M instrucciones CPU) | 1,1 s | 0,46 s |
+| `dma-bench` | 8,9 s | 1,55 s |
+
+Con 0.20.5 Codon daba lo mismo en `dma-bench` y un 2–3 % menos en las dos; se
+cambió a 0.20.9 por el soporte de Windows. El `boxes.bin` de octubre ejecutaba
+42,2 M instrucciones en esos 12 swaps (2,5 s y 0,57 s), así que esas cifras no
+se comparan con las de ahora.
 
 ## Cómo perfilar el motor
 
@@ -101,6 +107,18 @@ Solo una vez por cada cambio en las fuentes (queda en caché en
 el tiempo.
 
 ## Hecho
+
+### Leer `swap_count` solo mientras el perfil espera su swap (2026-12-13)
+
+El perfil nativo (`bd411a4`) pasaba `self.video.swap_count` a
+`sim_profile.native_maybe_start` tras cada instrucción de CPU y cada warp
+retirado, y a `native_cpu`, que no lo usa. En Codon esa propiedad cruza a Python
+(`tools/sim_devices.codon`), así que costaba aunque no se perfilara: `boxes`
+pasó de 0,38 a 1,67 s con 6 swaps (unos 5 M instrucciones/s). Ahora
+`CpuGpuSystem._native_profile_maybe_start` solo lo lee si
+`sim_profile.native_waiting()`: `boxes` vuelve a 0,46 s con 12 swaps y el perfil
+con `--profile-after-swaps` sale igual en Python y en Codon. Regla general: nada
+que cruce a Python en el camino de cada instrucción, ni siquiera como argumento.
 
 ### Sin llamadas a Python por frame, límites por lotes y RAM por puntero (2026-10-31)
 

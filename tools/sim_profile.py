@@ -323,6 +323,10 @@ def native_enabled() -> bool:
     return False
 
 
+def native_waiting() -> bool:
+    return False
+
+
 def native_maybe_start(swaps: int) -> None:
     pass
 

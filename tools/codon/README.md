@@ -77,12 +77,12 @@ CPU/GPU, errores y límites, SIMT y barreras, vídeo, serie, entrada con guion, 
 render por GPU y kernels C con divergencia. Una de ellas comprueba además que las
 limitaciones documentadas siguen vigentes.
 
-### Rendimiento (2026-10-31, macOS ARM64, Codon 0.20.5)
+### Rendimiento (2026-12-13, macOS ARM64, Codon 0.20.9)
 
 | Carga | PyPy 3.11 | Codon |
 |---|---:|---:|
-| `boxes.bin`, 12 swaps, 42 190 000 instrucciones CPU, GPU ociosa | 2,5 s | 0,57 s |
-| `dma-bench`, 27,7 M instrucciones CPU y 15,9 M de warp | 8,3 s | 1,4 s |
+| `boxes.bin`, 12 swaps, 13 665 000 instrucciones CPU, GPU ociosa | 1,1 s | 0,46 s |
+| `dma-bench`, 27,7 M instrucciones CPU y 15,9 M de warp | 8,9 s | 1,55 s |
 
 Proceso completo, con el motor ya compilado; unos 0,23 s son arranque fijo
 (CPython embebido y el anfitrión). Framebuffer y estado idénticos a Python.

@@ -48,6 +48,14 @@ def native_enabled() -> bool:
     return enabled
 
 
+def native_waiting() -> bool:
+    """Perfil activado que aún espera su swap de inicio.
+
+    Quien llama solo lee `swap_count` (que cruza a Python) si esto es cierto.
+    """
+    return enabled and not started
+
+
 def native_maybe_start(swaps: int) -> None:
     global started
     if enabled and not started and swaps >= after_swaps:

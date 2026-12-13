@@ -8,13 +8,13 @@ Python: compila un subconjunto con tipos estáticos, y algunas construcciones
 normales en Python no las admite. Este documento recoge cada una, el rodeo que
 lleva el código por su culpa y qué se puede deshacer cuando Codon la resuelva.
 
-Comprobado con **Codon 0.20.5** (la última versión publicada el 2026-10-31), en
-macOS ARM64.
+Comprobado con **Codon 0.20.5** (2026-10-31) y de nuevo con **0.20.9**
+(2026-12-13), en macOS ARM64: las 21 con programa siguen igual en 0.20.9.
 
 ## Cómo saber si alguna se ha resuelto
 
 Cada limitación tiene un programa mínimo en [`limitations/`](limitations/), válido
-en Python, que imprime `OK`. Con 0.20.5 ninguno compila en Codon o da `OK`.
+en Python, que imprime `OK`. Con 0.20.5 y 0.20.9 ninguno compila en Codon o da `OK`.
 Después de actualizar Codon:
 
 ```sh
