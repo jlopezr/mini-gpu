@@ -822,12 +822,19 @@ verdad implementa.
 Cada backend publica `incompatibility(case, version)`. Cuando falta algo, el
 runner imprime `SKIP` y lo cuenta **aparte de los fallos**: un caso omitido por
 no haber hardware no es un caso roto, y mezclarlos haría inútil el recuento.
-El motivo dice dónde sí está:
+El motivo es corto: nombra el backend y la capacidad que falta. Qué prototipos la tienen se
+consulta con `prototype-report` o en `tools/capabilities.json`:
 
 ```text
-SKIP video-band [sim-cpu]: el simulador no tiene frame_capture:
-    no hay barrido ni framebuffer, use --backend fpga-cpu --version bl8
+SKIP video-band [sim-cpu]: missing frame_capture
+SKIP dma-fill-copy [fpga-cpu]: missing dma_device
+SKIP gpu-mandelbrot [fpga-gpu]: expected dump outside memory map: 0x100000 + 4 bytes; available: ...
+SKIP r0-hardwired-zero [fpga-sys]: unobservable warp pc, warp active_mask, lane registers
 ```
+
+Las otras razones usan el mismo estilo (inglés, una línea): `needs simulator (SIMT
+depths)`, `unobservable fault.address`, `workgroup_id over 32 bits`, `bad launch: ...`. Lo que cada GPU no puede observar y por qué está en
+`backend-fpga-sys.md`, no en el mensaje.
 
 Si el caso se pide **por ruta explícita**, en cambio, no se omite: se considera
 un error. Pedir un caso concreto y que se salte en silencio sería peor.

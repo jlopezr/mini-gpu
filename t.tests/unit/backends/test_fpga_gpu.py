@@ -123,7 +123,7 @@ class GpuFpgaTest(unittest.TestCase):
         self.assertIn('subword_memory', skipped['subword-lane-bytes-halves'])
         # Pinta 320x240 en 0x01000000: fuera de la memoria de la versión por
         # defecto (BRAM), pero dentro de la de las tres GPU con SDRAM.
-        self.assertIn('fuera del mapa de memoria', skipped['demo-warp-lane-bands'])
+        self.assertIn('outside memory map', skipped['demo-warp-lane-bands'])
         bands = runner.load_case(
             runner.ROOT / 'cases-gpu/demos/warp-lane-bands/test.json')
         for version in ('sdram', 'lsu2', 'smpipe'):
@@ -133,14 +133,14 @@ class GpuFpgaTest(unittest.TestCase):
         # accidente: sin ventana de vídeo, o sin captura de frame.
         self.assertIn('video', skipped['demo-mmio-selftest'])
         self.assertIn('perf_counters', skipped['demo-mmio-selftest'])
-        self.assertIn('sin frame_capture', skipped['demo-plasma'])
+        self.assertIn('missing frame_capture', skipped['demo-plasma'])
         # plasma-nommio pinta 320x240 en memoria: sin SDRAM, la placa pararia con
         # ERROR_MEMORY_ACCESS, que es lo que le pasaba a la 12.
-        self.assertIn('sin large_memory', skipped['demo-plasma-nommio'])
+        self.assertIn('missing large_memory', skipped['demo-plasma-nommio'])
         self.assertIn('demo-bench', accepted)
-        self.assertIn('fuera del mapa de memoria', skipped['gpu-mandelbrot'])
-        self.assertIn('fuera del mapa de memoria', skipped['gpu-load-out-of-bounds'])
-        self.assertIn('atómicos', skipped['gpu-division-by-zero'])
+        self.assertIn('outside memory map', skipped['gpu-mandelbrot'])
+        self.assertIn('outside memory map', skipped['gpu-load-out-of-bounds'])
+        self.assertIn('missing atomic_warp_faults', skipped['gpu-division-by-zero'])
         self.assertIn('gpu-mandelbrot-packed', accepted)
         self.assertIn('ssy-all-paths', accepted)
 
@@ -169,7 +169,7 @@ class GpuFpgaTest(unittest.TestCase):
             case = runner.load_case(
                 runner.ROOT / f'cases-gpu/extensions/{nombre}/test.json')
             with self.subTest(case=nombre):
-                self.assertIn('dirección', fpga_gpu.incompatibility(case, 'smpipe'))
+                self.assertIn('unobservable fault.address', fpga_gpu.incompatibility(case, 'smpipe'))
 
     def test_explicit_incompatible_case_rejected_before_hardware(self):
         path = runner.ROOT / 'cases-gpu/programs/mandelbrot/test.json'

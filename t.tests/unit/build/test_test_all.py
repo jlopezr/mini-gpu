@@ -11,8 +11,8 @@ from tools import test_all  # noqa: E402
 SALIDA = """\
 Detected port: COM3 (USB Serial Port (COM3))
 SKIP demo-plasma [fpga-gpu]: sin frame_capture
-SKIP ssy-region-overflow [fpga-gpu]: las profundidades SIMT del caso requieren el simulador
-SKIP gpu-mandelbrot: dump esperado fuera del mapa de memoria: 0x100000
+SKIP ssy-region-overflow [fpga-gpu]: needs simulator (SIMT depths)
+SKIP gpu-mandelbrot: expected dump outside memory map: 0x100000
 PASS demo-smoke [fpga-gpu] (0.3s)
 FAIL gpu-vecsum [fpga-gpu]
   warp 0 pc: esperado 32, obtenido 28
@@ -35,7 +35,7 @@ class ParseTest(unittest.TestCase):
 
     def test_el_skip_conserva_su_motivo_con_y_sin_backend_entre_corchetes(self):
         self.assertEqual(self.results["demo-plasma"][1], "sin frame_capture")
-        self.assertIn("fuera del mapa", self.results["gpu-mandelbrot"][1])
+        self.assertIn("outside memory map", self.results["gpu-mandelbrot"][1])
 
     def test_el_fallo_recoge_las_lineas_de_detalle(self):
         detail = self.results["gpu-vecsum"][1]

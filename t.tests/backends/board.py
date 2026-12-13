@@ -53,18 +53,18 @@ def region_incompatibility(case: dict, regions: tuple) -> str | None:
     separados por un hueco que el bus rechaza: un límite escalar no puede
     expresarlo. Cada rango debe caber entero dentro de una sola región.
     """
-    ranges = [("programa", 0, len(case["program"]))]
-    ranges += [("memoria inicial", address, len(data))
+    ranges = [("program", 0, len(case["program"]))]
+    ranges += [("initial memory", address, len(data))
                for address, data in case["initial_memory"]]
-    ranges += [("dump esperado", address, size)
+    ranges += [("expected dump", address, size)
                for address, size in case["expected"]["memory"]]
     for name, address, size in ranges:
         if not any(start <= address and address + size <= end
                    for start, end in regions):
             available = ", ".join(f"0x{start:x}-0x{end - 1:x}"
                                   for start, end in regions)
-            return (f"{name} fuera del mapa de memoria: 0x{address:x} + {size} "
-                    f"bytes; disponible: {available}")
+            return (f"{name} outside memory map: 0x{address:x} + {size} "
+                    f"bytes; available: {available}")
     return None
 
 
@@ -311,6 +311,17 @@ def _sources_changed(project: Path) -> str | None:
 
     if bitstream_is_current(project):
         return None
+    # `_build/default` es el bitstream de apio y puede estar desfasado aunque la
+    # placa lleve otro build archivado y vigente (p. ej. uno de Diamond subido con
+    # `board-upload --bitstream`). Lo que cuenta es lo que se programó la última
+    # vez: si es de este prototipo y sus fuentes son las actuales, no hay cambios.
+    from tools.board_record import find_build, last_upload, sources_match
+
+    uploaded = last_upload()
+    if uploaded and uploaded.get("prototype") == project.name and uploaded.get("bitstream_sha256"):
+        folder = find_build(project, uploaded["bitstream_sha256"], uploaded.get("bitstream_size"))
+        if folder is not None and sources_match(project, folder) is True:
+            return None
     return (
         f"Las fuentes sintetizables de {project} han cambiado desde su último "
         f"build: la placa no tiene el diseño del RTL actual, y las capacidades "

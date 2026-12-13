@@ -20,7 +20,7 @@ from . import board, frame_capture
 from .common import capabilities_of, load_module as _load_module
 from .fpga_common import (
     REPOSITORY as _REPOSITORY, MonitorBackend, architectural_size, build_versions,
-    missing_with_hint, write_register as _write_register,
+    missing_reason, write_register as _write_register,
 )
 
 from tools.rtl_facts import (  # noqa: E402 (fpga_common ya puso REPOSITORY en sys.path)
@@ -98,18 +98,16 @@ def incompatibility(case: dict, version: str = DEFAULT_VERSION) -> str | None:
     """Reject unavailable capabilities before opening a port or uploading."""
     config = VERSIONS[version]
     if case.get('simulator_options'):
-        return 'las profundidades SIMT del caso requieren el simulador'
-    # Antes de la comprobacion general: `atomic_warp_faults` no le falta a una
-    # version, le falta a TODO el RTL, y su motivo lo explica. Dejarlo caer en
-    # el caso general diria "sin atomic_warp_faults" sin decir por que.
-    if 'atomic_warp_faults' in case.get('requires', []):
-        return 'el caso exige fallos atómicos por warp; el RTL permite efectos parciales'
+        return 'needs simulator (SIMT depths)'
+    # `atomic_warp_faults` tambien sale por aqui (`missing atomic_warp_faults`):
+    # no le falta a una version sino a todo el RTL, y el porque esta en su
+    # comentario de tools/capabilities.json.
     # Igual que en `fpga_cpu.py`. Faltaba aqui: mientras `cases-gpu` fue el unico
     # origen de casos para placa, ninguno pedia una capacidad opcional y el
     # hueco no daba la cara. Con `cases-shared` si: `shared-double-buffer`
     # pide `video`, y la 12 --que no lo tiene-- lo ejecutaba hasta que la
     # placa contestaba `ff`, o sea un ERROR donde tocaba un SKIP.
-    missing = missing_with_hint(case, VERSIONS, version)
+    missing = missing_reason(case, VERSIONS, version)
     if missing:
         return missing
     # El mapa lo declara el monitor de esta versión, que es quien lo implementa.
@@ -124,7 +122,7 @@ def incompatibility(case: dict, version: str = DEFAULT_VERSION) -> str | None:
     if observations.get('fault.address') is not None or (
         'fault.address' in observations and case['expected']['error_code'] == 2
     ):
-        return 'el monitor no expone la dirección efectiva de un fallo'
+        return 'unobservable fault.address'
     # Use the same launch validator as the monitor, without touching hardware.
     model_path = Path(__file__).resolve().parents[2] / '11.gpu-sim-func/minigpu_sim.py'
     if 'gpu_trace' not in sys.modules:
@@ -134,9 +132,9 @@ def incompatibility(case: dict, version: str = DEFAULT_VERSION) -> str | None:
         model = model_module.System(architectural_size(monitor), 8, 8)
         model.configure_warps(case['warp_config'])
         if any(w.workgroup_id > 0xffffffff for w in model.streaming_multiprocessor.warps):
-            return 'workgroup_id no cabe en 32 bits'
+            return 'workgroup_id over 32 bits'
     except (ValueError, TypeError) as error:
-        return f'lanzamiento incompatible con FPGA: {error}'
+        return f'bad launch: {error}'
     return None
 
 

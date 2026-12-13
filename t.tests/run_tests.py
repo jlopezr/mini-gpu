@@ -33,6 +33,7 @@ REPOSITORY = ROOT.parent
 if str(REPOSITORY) not in sys.path:
     sys.path.insert(0, str(REPOSITORY))
 
+from tools.cli_common import add_serial_timeout  # noqa: E402
 from tools.measure_archive import archive_measurement  # noqa: E402
 from tools.perf_counters import breakdown as perf_breakdown  # noqa: E402
 from tools.perf_counters import (  # noqa: E402
@@ -817,7 +818,9 @@ def build_case_artifacts(raw: dict, directory: Path) -> None:
     if not (isinstance(command, list) and command
             and all(isinstance(arg, str) and arg for arg in command)):
         raise ValueError("build.command debe ser una lista de cadenas no vacias")
-    print(f"  build: {' '.join(command)}")
+    # Una línea por caso, con su nombre, como SKIP/PASS/FAIL: el comando es casi siempre `make case`
+    # y no dice de qué caso se trata.
+    print(f"BUILD {raw.get('name') or directory.name}")
     environment = os.environ.copy()
     # GNU Make para Windows ejecuta las recetas con bash; las barras inversas
     # de una ruta heredada en PYTHON se interpretarían como escapes.
@@ -834,6 +837,31 @@ def build_case_artifacts(raw: dict, directory: Path) -> None:
             f"el build termino con codigo {completed.returncode}:\n"
             f"{completed.stdout}{completed.stderr}"
         )
+
+
+def skip_reason_before_build(raw: dict, architecture: str, backend_names, backend_versions) -> str | None:
+    """Por qué un caso no cabe en estos backends, mirando solo lo que se sabe sin construirlo.
+
+    `load_case` ejecuta el build del caso (`make case`...) antes de abrir sus artefactos, y no
+    tiene sentido compilar lo que luego se va a omitir por capacidades: tarda, y falla si falta
+    `make` aunque el caso nunca fuera a correr. Aquí se llama a cada `incompatibility` con un
+    caso provisional que solo lleva `requires` y `name`. Las razones que dependen únicamente de
+    `requires` (`sin dma_device`, `atomic_warp_faults`...) salen igual que con el caso entero;
+    si el backend necesita algo más (`expect`, `run_until`...), la comprobación se aplaza al
+    caso cargado y esto devuelve None.
+    """
+    provisional = {"name": raw.get("name"), "requires": parse_requires(raw, architecture)}
+    for name in backend_names:
+        check = getattr(BACKEND_DEFINITIONS[name]["module"], "incompatibility", None)
+        if check is None:
+            continue
+        try:
+            reason = check(provisional, backend_versions[name])
+        except (KeyError, TypeError):
+            continue
+        if reason:
+            return f"[{name}]: {reason}"
+    return None
 
 
 def load_case(path: Path, architecture: str | None = None) -> dict:
@@ -1750,7 +1778,8 @@ def main() -> int:
         help="omite un test.json o todos los casos bajo una carpeta; puede repetirse",
     )
     parser.add_argument("--skip-slow", action="store_true",
-                        help="omite casos cuyo test.json declare slow con un motivo")
+                        help="omite casos cuyo test.json declare slow con un motivo. Es el inverso de "
+                             "`--full` en `test`/`test-timings`: aquí lo lento corre por defecto")
     parser.add_argument(
         "--backend",
         choices=(
@@ -1762,7 +1791,7 @@ def main() -> int:
     )
     parser.add_argument("--port", default=None,
                         help="por defecto, detecta el primer adaptador FTDI conectado")
-    parser.add_argument("--serial-timeout", type=float, default=1.0)
+    add_serial_timeout(parser)
     parser.add_argument(
         "--version",
         action="append",
@@ -1807,10 +1836,10 @@ def main() -> int:
                         metavar="N",
                         help="lista las N ejecuciones más lentas al terminar "
                              "(10 si se omite el valor)")
-    parser.add_argument("--timings-json", type=Path, metavar="FICHERO",
+    parser.add_argument("--output-timings-json", type=Path, metavar="FICHERO",
                         help="escribe tiempos de pared por caso y el total en JSON "
                              "(para herramientas; no cambia las comprobaciones)")
-    parser.add_argument("--results-json", type=Path, metavar="FICHERO",
+    parser.add_argument("--output-results-json", type=Path, metavar="FICHERO",
                         help="escribe el resultado de cada caso (PASS/FAIL, errores y el "
                              "hash de su carpeta) en JSON; lo usa `test-board` para el "
                              "registro de pruebas en placa")
@@ -1931,6 +1960,14 @@ def main() -> int:
                     continue
                 raise SelectionError(
                     "simulator_options requiere --backend sim-gpu o sim-gpu-cycle")
+            # Lo que se puede saber sin construir el caso se comprueba antes del build.
+            reason = skip_reason_before_build(raw, architecture, backend_names, backend_versions)
+            if reason:
+                if explicit:
+                    raise SelectionError(reason)
+                print(f"SKIP {raw.get('name', path)} {reason}")
+                skipped += 1
+                continue
             case = load_case(path, architecture)
             # Cada backend decide si el caso cabe en su mapa; los que no
             # publican `incompatibility` aceptan todo lo que valide load_case.
@@ -2109,7 +2146,7 @@ def main() -> int:
                 "case_sha256": folder_sha256(Path(path).parent),
             })
 
-    if args.results_json is not None:
+    if args.output_results_json is not None:
         payload = {
             "backend": args.backend,
             "failures": failures,
@@ -2117,8 +2154,8 @@ def main() -> int:
             "unprepared": unprepared,
             "results": case_results,
         }
-        args.results_json.parent.mkdir(parents=True, exist_ok=True)
-        args.results_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        args.output_results_json.parent.mkdir(parents=True, exist_ok=True)
+        args.output_results_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
     if args.durations and durations:
         print(f"\n{min(args.durations, len(durations))} ejecución(es) más lentas:")
@@ -2126,7 +2163,7 @@ def main() -> int:
             print(f"  {elapsed:7.2f}s  {name} [{backend_name}]")
 
     total = time.monotonic() - started
-    if args.timings_json is not None:
+    if args.output_timings_json is not None:
         payload = {
             "backend": args.backend,
             "total_seconds": total,
@@ -2138,8 +2175,8 @@ def main() -> int:
                 for elapsed, name, backend_name in sorted(durations, reverse=True)
             ],
         }
-        args.timings_json.parent.mkdir(parents=True, exist_ok=True)
-        args.timings_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        args.output_timings_json.parent.mkdir(parents=True, exist_ok=True)
+        args.output_timings_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     print(f"{len(cases) + unprepared} caso(s), {failures} fallo(s), "
           f"{skipped} omitido(s) por arquitectura, capacidades o selección, {total:.1f}s")
     return 1 if failures else 0

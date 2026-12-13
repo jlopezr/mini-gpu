@@ -23,17 +23,11 @@
 ;     <3> 10 20 30
 ;     ok> bye
 ;
-; ---- Por que un diccionario de palabras empaquetadas ----
+; ---- Nombres de longitud variable ----
 ;
-; Cada nombre cabe en CUATRO caracteres y se guarda como una sola palabra de 32
-; bits: `DUP` es 0x00505544. Asi buscar una palabra es comparar enteros, no
-; recorrer cadenas, y el diccionario entero son dos palabras por entrada:
-; nombre y direccion del codigo.
-;
-; Es una limitacion de verdad --`NEGATE` no cabe, y por eso la palabra se llama
-; `NEG`-- pero compra un buscador de siete instrucciones. Un Forth con nombres
-; largos necesita longitud mas bytes mas comparacion byte a byte, y eso es
-; mucho mas codigo para un interprete que tiene que caber en una carpeta.
+; Como en los Forth clasicos (fig-Forth), cada entrada guarda el nombre entero,
+; de hasta 127 caracteres, que es lo que da de si la linea. Buscar compara
+; primero la longitud, en las flags, y solo si coincide las letras una a una.
 ;
 ; ---- Por que hacen falta JAL, JALR y JR ----
 ;
@@ -79,6 +73,9 @@
 
 .include "mmio.inc"
 
+; HERE no pasa de aqui. El margen hasta los 2 MiB cubre lo que crece en un paso.
+.equ DICT_LIMIT, 0x001FFF00
+
 start:
     LI    R20, MMIO_SERIAL_BASE
     MOVHI R22, 0x0010           ; 0x00100000, base de la pila
@@ -120,34 +117,54 @@ main_loop:
     ADDI  R24, R23, 0           ; puntero de lectura al principio
 
 interpret:
+    MOVHI R14, 0x0010
+    ORI   R14, R14, 0x0FF8      ; 1022 celdas: queda hueco para una palabra mas
+    BLT   R14, R21, overflow_error
+    LI    R14, DICT_LIMIT
+    BLT   R14, R16, dict_error
     JAL   R29, skip_spaces
     LOADUB R8, R24, 0
     BEQ   R8, R0, main_loop     ; fin de la linea
 
-    JAL   R29, read_token       ; R4 = nombre empaquetado, R5 = longitud
-    ADDI  R9, R4, 0             ; R9 = nombre
+    JAL   R29, read_token       ; R25..R24 = la palabra, R5 = longitud
     ADDI  R10, R5, 0            ; R10 = longitud
 
     ; --- buscar en el diccionario, de la mas nueva a la mas vieja ---
     ;
-    ; Se comparan DOS cosas: el nombre empaquetado y la longitud. Solo con el
-    ; nombre, `dropit` coincidiria con `DROP` --el empaquetado se queda con los
-    ; cuatro primeros caracteres-- y ejecutaria una palabra que el usuario no
-    ; ha escrito.
-    ;
-    ; Con la longitud tambien, `dropit` (6) y `DROP` (4) ya no chocan, y siguen
-    ; siendo legales los nombres largos que el usuario defina con `:`. Lo que
-    ; SI chocan son dos nombres de la misma longitud que solo se diferencien a
-    ; partir del quinto caracter: `dropit` y `dropzz` son la misma palabra.
+    ; Primero se mira la longitud, que descarta casi todo sin tocar las letras,
+    ; y solo si coincide se compara el nombre byte a byte. El nombre esta
+    ; guardado en mayuscula, delante de la cabecera; lo escrito se pasa a
+    ; mayuscula al comparar, sin modificar el buffer, para que `? pepe` se
+    ; reimprima tal como se tecleo.
     ADDI  R11, R17, 0
 find:
     BEQ   R11, R0, not_a_word   ; se acabo la lista
-    LOAD  R12, R11, 4           ; nombre de la entrada
-    BNE   R12, R9, find_next
-    LOAD  R14, R11, 12          ; flags: la longitud va en los bits 15:8
-    SHR   R14, R14, R27
+    LOAD  R14, R11, 4           ; flags
+    ANDI  R15, R14, 8           ; bit 3: SMUDGE, se esta definiendo
+    BNE   R15, R0, find_next
+    SHR   R14, R14, R27         ; longitud en los bits 15:8
     ANDI  R14, R14, 0x00FF
-    BEQ   R14, R10, found
+    BNE   R14, R10, find_next
+
+    ADDI  R12, R10, 4           ; el nombre ocupa (longitud + 4) & -4 bytes
+    MOVI  R15, -4
+    AND   R12, R12, R15
+    SUB   R12, R11, R12         ; R12 = nombre guardado
+    ADDI  R13, R25, 0           ; R13 = nombre escrito
+find_char:
+    BGE   R13, R24, found       ; todas las letras iguales
+    LOADUB R14, R13, 0
+    MOVI  R15, 0x61
+    BLT   R14, R15, find_upper
+    MOVI  R15, 0x7A
+    BLT   R15, R14, find_upper
+    ADDI  R14, R14, -32
+find_upper:
+    LOADUB R15, R12, 0
+    BNE   R14, R15, find_next
+    ADDI  R12, R12, 1
+    ADDI  R13, R13, 1
+    BRA   find_char
 find_next:
     LOAD  R11, R11, 0           ; enlace a la anterior
     BRA   find
@@ -160,7 +177,7 @@ find_next:
 ; Salvo las palabras INMEDIATAS, que se ejecutan tambien compilando. Si `;` no
 ; lo fuera, se anotaria a si misma y la definicion no se cerraria nunca.
 found:
-    LOAD  R14, R11, 12          ; flags
+    LOAD  R14, R11, 4           ; flags
     ANDI  R15, R14, 1           ; bit 0: inmediata
     BNE   R15, R0, execute_it
     BEQ   R2, R0, execute_it    ; STATE = 0: ejecutar
@@ -169,6 +186,7 @@ found:
     BRA   interpret
 
 execute_it:
+    MOVI  R18, 0                ; fuera de una definicion no hay IP (ver DOES>)
     ADDI  R13, R11, 0
     JAL   R31, run_word
     BRA   interpret
@@ -212,8 +230,15 @@ unknown:
 abort:
     MOVHI R19, 0x0010
     ORI   R19, R19, 0x3000      ; pila de retorno vacia
+    ADDI  R21, R22, 0           ; y la de datos, como el ABORT clasico
     BEQ   R2, R0, abort_done
-    ADDI  R16, R17, 0           ; HERE vuelve al principio de la entrada
+    LOAD  R6, R17, 4            ; HERE vuelve al principio del NOMBRE, que va
+    SHR   R6, R6, R27           ; delante de la entrada
+    ANDI  R6, R6, 0x00FF
+    ADDI  R6, R6, 4
+    MOVI  R7, -4
+    AND   R6, R6, R7
+    SUB   R16, R17, R6
     LOAD  R17, R17, 0           ; HEAD vuelve a la anterior
     MOVI  R2, 0
 abort_done:
@@ -228,7 +253,7 @@ abort_done:
 ; desde fuera; la diferencia esta en el bit 1 de las flags.
 ; ---------------------------------------------------------------------------
 run_word:
-    LOAD  R15, R13, 12
+    LOAD  R15, R13, 4
     ANDI  R14, R15, 4           ; bit 2: hecha con CREATE
     BNE   R14, R0, run_created
     ANDI  R15, R15, 2
@@ -242,7 +267,7 @@ run_word:
 ; lo ejecuta. Con esas dos lineas se construyen CONSTANT, VARIABLE y los arrays
 ; dentro del propio Forth, sin tocar el interprete.
 run_created:
-    ADDI  R6, R13, 16
+    ADDI  R6, R13, 12
     STORE R6, R21, 0
     ADDI  R21, R21, 4
     LOAD  R14, R13, 8           ; cuerpo del DOES>, o cero
@@ -258,10 +283,13 @@ run_colon:
     ADDI  R1, R19, 0            ; fondo de la pila de retorno de ESTA ejecucion
 
 inner:
+    MOVHI R14, 0x0010
+    ORI   R14, R14, 0x0FF8
+    BLT   R14, R21, overflow_error
     LOAD  R13, R18, 0           ; siguiente palabra de la definicion
     ADDI  R18, R18, 4
     BEQ   R13, R0, inner_exit   ; cero = fin de la definicion
-    LOAD  R15, R13, 12
+    LOAD  R15, R13, 4
     ANDI  R14, R15, 4
     BNE   R14, R0, inner_created
     ANDI  R15, R15, 2
@@ -272,11 +300,14 @@ inner:
 
 ; Lo mismo que run_created, pero dentro de una definicion.
 inner_created:
-    ADDI  R6, R13, 16
+    ADDI  R6, R13, 12
     STORE R6, R21, 0
     ADDI  R21, R21, 4
     LOAD  R14, R13, 8
     BEQ   R14, R0, inner        ; CREATE pelado: solo la direccion
+    MOVHI R15, 0x0010
+    ORI   R15, R15, 0x3FFC
+    BGE   R19, R15, rstack_error
     STORE R18, R19, 0
     ADDI  R19, R19, 4
     ADDI  R18, R14, 0
@@ -287,6 +318,10 @@ inner_created:
 ; profundidad depende de lo que el usuario escriba, no de lo que haya escrito
 ; quien programo el interprete.
 inner_call:
+    JAL   R30, poll_break
+    MOVHI R14, 0x0010
+    ORI   R14, R14, 0x3FFC
+    BGE   R19, R14, rstack_error
     STORE R18, R19, 0
     ADDI  R19, R19, 4
     LOAD  R18, R13, 8
@@ -489,6 +524,9 @@ w_fetch:
     ADDI  R5, R22, 4
     BLT   R21, R5, stack_error
     LOAD  R6, R21, -4
+    ANDI  R7, R6, 3
+    BNE   R7, R0, align_error
+    JAL   R30, check_read
     LOAD  R7, R6, 0
     STORE R7, R21, -4
     JR    R28
@@ -498,9 +536,99 @@ w_store:
     BLT   R21, R5, stack_error
     LOAD  R6, R21, -4           ; direccion
     LOAD  R7, R21, -8           ; valor
+    ANDI  R8, R6, 3
+    BNE   R8, R0, align_error
+    JAL   R30, check_write
     STORE R7, R6, 0
     ADDI  R21, R21, -8
     JR    R28
+
+; ---------------------------------------------------------------------------
+; Lo que `@` y `!` pueden tocar. Un acceso fuera de la RAM, o a un registro MMIO
+; que no existe, para la CPU con un error terminal; y escribir sobre el programa
+; o el diccionario la deja ejecutando basura. Se comprueba antes.
+;
+; R6 = direccion (ya alineada), R7 = valor. Vuelven por R30 y usan R5, R8..R12,
+; R14 y R15.
+; ---------------------------------------------------------------------------
+check_read:
+    LI    R5, mmio_read
+    BLT   R6, R0, check_mmio    ; bit 31: MMIO
+    MOVHI R8, 0x0200            ; 32 MiB de RAM
+    BGE   R6, R8, range_error
+    JR    R30
+
+; Las tablas son pares (primero, ultimo) y acaban en un cero.
+check_mmio:
+    LOAD  R8, R5, 0
+    BEQ   R8, R0, mmio_error
+    BLT   R6, R8, mmio_next
+    LOAD  R8, R5, 4
+    BGE   R8, R6, range_ok
+mmio_next:
+    ADDI  R5, R5, 8
+    BRA   check_mmio
+range_ok:
+    JR    R30
+
+check_write:
+    BLT   R6, R0, write_mmio
+    MOVHI R8, 0x0200
+    BGE   R6, R8, range_error
+    LI    R8, image_end
+    BLT   R6, R8, protect_error ; el programa
+    MOVHI R8, 0x0010
+    ORI   R8, R8, 0x3000
+    BLT   R6, R8, range_ok      ; pilas de datos, buffer y memoria libre
+    MOVHI R8, 0x0010
+    ORI   R8, R8, 0x4000
+    BLT   R6, R8, protect_error ; la pila de retorno
+    BGE   R6, R16, range_ok     ; por encima de HERE
+
+    ; Dentro del diccionario: se busca de que entrada es la direccion. De una
+    ; definicion compilada no se puede tocar nada; de una hecha con CREATE, su
+    ; zona de datos si.
+    ADDI  R9, R17, 0            ; entrada
+    ADDI  R10, R16, 0           ; donde acaba
+cw_loop:
+    BLT   R9, R8, range_ok      ; ya son las de la imagen
+    LOAD  R11, R9, 4            ; flags
+    SHR   R12, R11, R27
+    ANDI  R12, R12, 0x00FF
+    ADDI  R12, R12, 4
+    MOVI  R14, -4
+    AND   R12, R12, R14
+    SUB   R12, R9, R12          ; donde empieza (su nombre)
+    BLT   R6, R12, cw_next
+    BGE   R6, R10, cw_next
+    ANDI  R14, R11, 2
+    BNE   R14, R0, protect_error
+    ADDI  R14, R9, 12
+    BLT   R6, R14, protect_error
+    JR    R30
+cw_next:
+    ADDI  R10, R12, 0
+    LOAD  R9, R9, 0
+    BRA   cw_loop
+
+; VIDEO rechaza ademas algunos VALORES: una base sin alinear a 16 o el modo 3.
+write_mmio:
+    LI    R8, MMIO_VIDEO_BASE
+    BNE   R6, R8, wm_bases
+    ANDI  R9, R7, 3
+    MOVI  R10, 3
+    BEQ   R9, R10, video_error
+wm_bases:
+    ADDI  R9, R8, MMIO_VIDEO_FB_FRONT_OFF
+    BEQ   R6, R9, wm_aligned
+    ADDI  R9, R8, MMIO_VIDEO_FB_BACK_OFF
+    BNE   R6, R9, wm_table
+wm_aligned:
+    ANDI  R9, R7, 15
+    BNE   R9, R0, video_error
+wm_table:
+    LI    R5, mmio_write
+    BRA   check_mmio
 
 w_cr:
     MOVI  R4, 0x0A
@@ -520,28 +648,74 @@ w_bye:
 ; interprete en modo compilacion. Que lea de la entrada es lo que la hace
 ; distinta de las demas: las otras palabras solo ven la pila.
 ;
-; Puede llamar a skip_spaces y read_token porque esas devuelven por R29, y R29
-; esta libre aqui: `:` se ejecuta bajo R28 y R31 lo tiene run_word.
+; La palabra nace con SMUDGE puesto, asi que el buscador la salta hasta `;`.
+; Por eso `: dup dup * ;` usa el DUP anterior en vez de llamarse a si misma;
+; para la recursion esta RECURSE.
 w_colon:
-    JAL   R29, skip_spaces
-    JAL   R29, read_token       ; R4 = nombre empaquetado, R5 = longitud
-    ; Las flags se arman ANTES de tocar R5, que es la longitud y hace falta.
-    SHL   R6, R5, R27           ; longitud en los bits 15:8
-    ORI   R6, R6, 2             ; bit 1: es una definicion compilada
-    STORE R17, R16, 0           ; enlace = la entrada anterior
-    STORE R4,  R16, 4           ; nombre
-    ADDI  R7, R16, 16
-    STORE R7,  R16, 8           ; el cuerpo empieza justo detras de la cabecera
-    STORE R6,  R16, 12
-    ADDI  R17, R16, 0           ; HEAD pasa a ser esta
-    ADDI  R16, R16, 16          ; HERE avanza al cuerpo
+    MOVI  R7, 10                ; bit 1: compilada; bit 3: SMUDGE
+    JAL   R30, make_header
+    STORE R16, R17, 8           ; el cuerpo empieza justo detras de la cabecera
+    LI    R5, csp
+    STORE R21, R5, 0            ; altura de la pila, para comprobarla en `;`
     MOVI  R2, 1                 ; a compilar
     JR    R28
+
+; Crea en HERE una entrada con el nombre que viene detras en la linea y la pone
+; en HEAD. R7 = bits de flags. Deja HERE detras de la cabecera. Vuelve por R30
+; (R31 lo tiene run_word y R29 lo usan skip_spaces y read_token).
+;
+;   nombre (en mayuscula, NUL, relleno a 4) | enlace | flags | codigo | cuerpo
+;                                           ^ la entrada apunta aqui
+;
+; El nombre va delante para que codigo y cuerpo queden a distancia fija.
+make_header:
+    LI    R6, DICT_LIMIT-256
+    BGE   R16, R6, dict_error
+    JAL   R29, skip_spaces
+    JAL   R29, read_token       ; R25..R24 = nombre, R5 = longitud
+    ADDI  R16, R16, 3           ; HERE puede venir sin alinear (ALLOT)
+    MOVI  R6, -4
+    AND   R16, R16, R6
+    ADDI  R8, R25, 0
+mh_copy:
+    BGE   R8, R24, mh_end
+    LOADUB R9, R8, 0
+    MOVI  R10, 0x61
+    BLT   R9, R10, mh_upper
+    MOVI  R10, 0x7A
+    BLT   R10, R9, mh_upper
+    ADDI  R9, R9, -32
+mh_upper:
+    STOREB R9, R16, 0
+    ADDI  R16, R16, 1
+    ADDI  R8, R8, 1
+    BRA   mh_copy
+mh_end:
+    STOREB R0, R16, 0
+    ADDI  R16, R16, 4
+    MOVI  R6, -4
+    AND   R16, R16, R6
+    SHL   R6, R5, R27           ; longitud en los bits 15:8
+    OR    R6, R6, R7
+    STORE R17, R16, 0           ; enlace = la entrada anterior
+    STORE R6,  R16, 4
+    STORE R0,  R16, 8
+    ADDI  R17, R16, 0           ; HEAD pasa a ser esta
+    ADDI  R16, R16, 12
+    JR    R30
 
 ; `;` cierra la definicion. Es INMEDIATA --flags bit 0-- y tiene que serlo: si
 ; se compilara como las demas, se anotaria dentro de la definicion y el modo
 ; compilacion no se apagaria nunca.
 w_semi:
+    BEQ   R2, R0, compile_only
+    LI    R5, csp
+    LOAD  R5, R5, 0
+    BNE   R21, R5, ctrl_error   ; queda un IF o un BEGIN sin cerrar
+    LOAD  R6, R17, 4            ; quitar SMUDGE: ya se puede encontrar
+    MOVI  R7, -9
+    AND   R6, R6, R7
+    STORE R6, R17, 4
     STORE R0, R16, 0            ; cero = fin del cuerpo
     ADDI  R16, R16, 4
     MOVI  R2, 0
@@ -621,6 +795,7 @@ w_pick:
     BLT   R21, R5, stack_error
     LOAD  R6, R21, -4
     ADDI  R21, R21, -4
+    BLT   R6, R0, stack_error
     ADD   R7, R6, R6
     ADD   R7, R7, R7            ; n * 4
     SUB   R7, R21, R7
@@ -866,8 +1041,8 @@ w_exit:
     JR    R28
 
 ; RECURSE compila una referencia a la palabra que se esta definiendo. Hace
-; falta porque su nombre todavia no se puede buscar de forma fiable: si se
-; redefine una palabra existente, buscarla por nombre encontraria la VIEJA.
+; falta porque hasta el `;` lleva SMUDGE: buscarla por nombre no la encontraria,
+; o encontraria la VIEJA del mismo nombre.
 w_recurse:
     BEQ   R2, R0, compile_only
     STORE R17, R16, 0
@@ -899,24 +1074,21 @@ w_recurse:
 ; ---------------------------------------------------------------------------
 
 w_create:
-    JAL   R29, skip_spaces
-    JAL   R29, read_token       ; R4 = nombre, R5 = longitud
-    SHL   R6, R5, R27
-    ORI   R6, R6, 4             ; bit 2: hecha con CREATE
-    STORE R17, R16, 0
-    STORE R4,  R16, 4
-    STORE R0,  R16, 8           ; sin cuerpo de DOES> todavia
-    STORE R6,  R16, 12
-    ADDI  R17, R16, 0           ; HEAD = esta
-    ADDI  R16, R16, 16          ; y su zona de datos empieza aqui
+    MOVI  R7, 4                 ; bit 2: hecha con CREATE
+    JAL   R30, make_header      ; codigo = 0: sin cuerpo de DOES> todavia
     JR    R28
 
-; `,` mete la cima de la pila en HERE y avanza.
+; `,` alinea HERE (un ALLOT impar lo deja a medias), mete ahi la cima y avanza.
 w_comma:
     ADDI  R5, R22, 4
     BLT   R21, R5, stack_error
     LOAD  R6, R21, -4
     ADDI  R21, R21, -4
+    ADDI  R16, R16, 3
+    MOVI  R7, -4
+    AND   R16, R16, R7
+    LI    R7, DICT_LIMIT
+    BGE   R16, R7, dict_error
     STORE R6, R16, 0
     ADDI  R16, R16, 4
     JR    R28
@@ -927,7 +1099,15 @@ w_allot:
     BLT   R21, R5, stack_error
     LOAD  R6, R21, -4
     ADDI  R21, R21, -4
-    ADD   R16, R16, R6
+    ADD   R6, R16, R6           ; el HERE que quedaria
+    LI    R7, DICT_LIMIT
+    BLT   R7, R6, dict_error
+    MOVHI R7, 0x0010            ; por abajo, ni fuera del diccionario...
+    ORI   R7, R7, 0x4000
+    BLT   R6, R7, dict_error
+    ADDI  R7, R17, 12           ; ...ni sobre la ultima cabecera
+    BLT   R6, R7, dict_error
+    ADDI  R16, R6, 0
     JR    R28
 
 ; `CELLS` convierte un numero de celdas en bytes. Aqui una celda son 4.
@@ -942,6 +1122,10 @@ w_cells:
 
 ; DOES> en tiempo de ejecucion de la palabra definidora.
 w_does:
+    BEQ   R18, R0, compile_only ; tecleado suelto
+    LOAD  R6, R17, 4
+    ANDI  R6, R6, 4             ; la ultima palabra tiene que venir de CREATE
+    BEQ   R6, R0, does_error
     ; R18 apunta ya a lo que sigue a DOES> en el cuerpo: ese es el
     ; comportamiento que se le da a la palabra recien creada.
     STORE R18, R17, 8
@@ -963,6 +1147,7 @@ does_end:
 ; ---------------------------------------------------------------------------
 
 w_branch:
+    JAL   R30, poll_break
     LOAD  R18, R18, 0           ; IP = destino
     JR    R28
 
@@ -975,6 +1160,7 @@ w_zbranch:
     ADDI  R18, R18, 4           ; falso: saltarse la celda del destino
     JR    R28
 zb_take:
+    JAL   R30, poll_break
     LOAD  R18, R18, 0
     JR    R28
 
@@ -986,106 +1172,141 @@ zb_take:
 ; El truco esta en que un salto hacia adelante no sabe su destino cuando se
 ; emite: `IF` deja un HUECO y apunta su direccion; `THEN` lo rellena con donde
 ; hemos llegado. Las direcciones pendientes se guardan en la PILA DE DATOS, que
-; es lo que hace Forth de verdad --por eso dejar basura en la pila dentro de una
-; definicion desordena el control de flujo, y es un clasico--.
+; es lo que hace Forth de verdad.
+;
+; Cada direccion va con una ETIQUETA encima: 1 = hueco por rellenar, 2 = destino
+; de un salto atras. Y ninguna palabra puede sacar nada de por debajo de `csp`,
+; la altura que tenia la pila en `:`. Entre las dos cosas, un THEN suelto o un
+; IF ... UNTIL avisan en vez de escribir en una direccion cualquiera.
 ; ---------------------------------------------------------------------------
+
+; Mete R6 con la etiqueta R8. Vuelve por R30.
+ctrl_push:
+    STORE R6, R21, 0
+    STORE R8, R21, 4
+    ADDI  R21, R21, 8
+    JR    R30
+
+; Saca en R6 una direccion que tenga la etiqueta R8. Vuelve por R30.
+ctrl_pop:
+    LI    R5, csp
+    LOAD  R5, R5, 0
+    ADDI  R5, R5, 8
+    BLT   R21, R5, ctrl_error
+    LOAD  R6, R21, -4
+    BNE   R6, R8, ctrl_error
+    LOAD  R6, R21, -8
+    ADDI  R21, R21, -8
+    JR    R30
 
 ; IF: compila 0BRANCH y deja el hueco del salto.
 w_if:
     BEQ   R2, R0, compile_only
     MOVI  R6, d_zbranch
     STORE R6, R16, 0
-    ADDI  R16, R16, 4
-    STORE R16, R21, 0           ; la direccion del hueco, a la pila
-    ADDI  R21, R21, 4
-    ADDI  R16, R16, 4           ; y se reserva
+    ADDI  R6, R16, 4            ; la direccion del hueco
+    ADDI  R16, R16, 8           ; y se reserva
+    MOVI  R8, 1
+    JAL   R30, ctrl_push
     JR    R28
 
 ; THEN: rellena el hueco con donde estamos.
 w_then:
     BEQ   R2, R0, compile_only
-    ADDI  R5, R22, 4
-    BLT   R21, R5, ctrl_error
-    LOAD  R6, R21, -4
-    ADDI  R21, R21, -4
+    MOVI  R8, 1
+    JAL   R30, ctrl_pop
     STORE R16, R6, 0
     JR    R28
 
 ; ELSE: cierra la rama verdadera con un salto y abre un hueco nuevo.
 w_else:
     BEQ   R2, R0, compile_only
-    ADDI  R5, R22, 4
-    BLT   R21, R5, ctrl_error
-    MOVI  R6, d_branch
-    STORE R6, R16, 0
-    ADDI  R16, R16, 4
-    LOAD  R7, R21, -4           ; el hueco que dejo IF
-    STORE R16, R21, -4          ; se sustituye por el hueco de este BRANCH
-    ADDI  R16, R16, 4
-    STORE R16, R7, 0            ; y el IF salta a partir de aqui
+    MOVI  R8, 1
+    JAL   R30, ctrl_pop         ; R6 = hueco que dejo IF
+    MOVI  R7, d_branch
+    STORE R7, R16, 0
+    ADDI  R7, R16, 4            ; hueco de este BRANCH
+    ADDI  R16, R16, 8
+    STORE R16, R6, 0            ; el IF salta a partir de aqui
+    ADDI  R6, R7, 0
+    JAL   R30, ctrl_push
     JR    R28
 
 ; BEGIN: no compila nada, solo se acuerda de donde empieza el bucle.
 w_begin:
     BEQ   R2, R0, compile_only
-    STORE R16, R21, 0
-    ADDI  R21, R21, 4
+    ADDI  R6, R16, 0
+    MOVI  R8, 2
+    JAL   R30, ctrl_push
     JR    R28
 
 ; UNTIL: vuelve al BEGIN mientras la condicion sea falsa.
 w_until:
     BEQ   R2, R0, compile_only
-    ADDI  R5, R22, 4
-    BLT   R21, R5, ctrl_error
-    MOVI  R6, d_zbranch
-    STORE R6, R16, 0
-    ADDI  R16, R16, 4
-    LOAD  R7, R21, -4
-    ADDI  R21, R21, -4
-    STORE R7, R16, 0
-    ADDI  R16, R16, 4
-    JR    R28
+    MOVI  R7, d_zbranch
+    BRA   close_loop
 
-; AGAIN: bucle sin condicion. Solo se sale con BYE o con un error.
+; AGAIN: bucle sin condicion. Solo se sale con BYE, EXIT o un error.
 w_again:
     BEQ   R2, R0, compile_only
-    ADDI  R5, R22, 4
-    BLT   R21, R5, ctrl_error
-    MOVI  R6, d_branch
-    STORE R6, R16, 0
-    ADDI  R16, R16, 4
-    LOAD  R7, R21, -4
-    ADDI  R21, R21, -4
+    MOVI  R7, d_branch
+close_loop:
+    MOVI  R8, 2
+    JAL   R30, ctrl_pop
     STORE R7, R16, 0
-    ADDI  R16, R16, 4
+    STORE R6, R16, 4
+    ADDI  R16, R16, 8
     JR    R28
 
 ; WHILE: salida del bucle por el medio. Deja su hueco ENCIMA del destino que
 ; apunto BEGIN, y REPEAT los saca en ese orden.
 w_while:
     BEQ   R2, R0, compile_only
+    MOVI  R8, 2
+    JAL   R30, ctrl_pop         ; comprobar que hay un BEGIN...
+    JAL   R30, ctrl_push        ; ... y dejarlo donde estaba
     MOVI  R6, d_zbranch
     STORE R6, R16, 0
-    ADDI  R16, R16, 4
-    STORE R16, R21, 0
-    ADDI  R21, R21, 4
-    ADDI  R16, R16, 4
+    ADDI  R6, R16, 4
+    ADDI  R16, R16, 8
+    MOVI  R8, 1
+    JAL   R30, ctrl_push
     JR    R28
 
 ; REPEAT: salta al BEGIN y rellena el hueco del WHILE con la salida.
 w_repeat:
     BEQ   R2, R0, compile_only
-    ADDI  R5, R22, 8
-    BLT   R21, R5, ctrl_error
-    LOAD  R6, R21, -4           ; hueco del WHILE
-    LOAD  R7, R21, -8           ; destino del BEGIN
-    ADDI  R21, R21, -8
+    MOVI  R8, 1
+    JAL   R30, ctrl_pop
+    ADDI  R7, R6, 0             ; hueco del WHILE
+    MOVI  R8, 2
+    JAL   R30, ctrl_pop         ; R6 = destino del BEGIN
     MOVI  R8, d_branch
     STORE R8, R16, 0
-    ADDI  R16, R16, 4
-    STORE R7, R16, 0
-    ADDI  R16, R16, 4
-    STORE R16, R6, 0            ; el WHILE sale por aqui
+    STORE R6, R16, 4
+    ADDI  R16, R16, 8
+    STORE R16, R7, 0            ; el WHILE sale por aqui
+    JR    R28
+
+; ---------------------------------------------------------------------------
+; Comentarios. Son palabras inmediatas que avanzan el puntero de lectura, asi
+; que como cualquier palabra necesitan un espacio detras.
+; ---------------------------------------------------------------------------
+w_paren:                        ; ( hasta el parentesis que cierra
+    LOADUB R6, R24, 0
+    BEQ   R6, R0, comment_done
+    ADDI  R24, R24, 1
+    MOVI  R7, 0x29
+    BNE   R6, R7, w_paren
+    JR    R28
+
+w_backslash:                    ; \ hasta el final de la linea
+    LOADUB R6, R24, 0
+    BEQ   R6, R0, comment_done
+    ADDI  R24, R24, 1
+    BRA   w_backslash
+
+comment_done:
     JR    R28
 
 compile_only:
@@ -1104,32 +1325,31 @@ w_words:
     ADDI  R7, R17, 0
 words_loop:
     BEQ   R7, R0, words_done
-    LOAD  R4, R7, 4
-    JAL   R29, print_name
+    LOAD  R6, R7, 4
+    ANDI  R8, R6, 8             ; a medio definir: no se ensena
+    BNE   R8, R0, words_next
+    SHR   R6, R6, R27
+    ANDI  R6, R6, 0x00FF
+    ADDI  R6, R6, 4
+    MOVI  R8, -4
+    AND   R6, R6, R8
+    SUB   R8, R7, R6            ; R8 = nombre, terminado en NUL
+words_char:
+    LOADUB R4, R8, 0
+    BEQ   R4, R0, words_space
+    JAL   R30, emit
+    ADDI  R8, R8, 1
+    BRA   words_char
+words_space:
     MOVI  R4, 0x20
     JAL   R30, emit
+words_next:
     LOAD  R7, R7, 0
     BRA   words_loop
 words_done:
     MOVI  R4, 0x0A
     JAL   R30, emit
     JR    R28
-
-; Imprime un nombre empaquetado: hasta cuatro caracteres, del byte bajo al
-; alto, parando en el primer cero.
-print_name:
-    ADDI  R8, R4, 0
-    MOVI  R9, 4
-pn_name_loop:
-    BEQ   R9, R0, pn_name_done
-    ANDI  R4, R8, 0x00FF
-    BEQ   R4, R0, pn_name_done
-    JAL   R30, emit
-    SHR   R8, R8, R27
-    ADDI  R9, R9, -1
-    BRA   pn_name_loop
-pn_name_done:
-    JR    R29
 
 ; Los errores de palabra vuelven al bucle principal, no a quien llamo: la linea
 ; en curso se descarta entera. Por eso saltan con BRA y no con JR R28.
@@ -1140,6 +1360,51 @@ stack_error:
 
 divzero_error:
     MOVI  R4, msg_divzero
+    JAL   R31, print_str
+    BRA   abort
+
+overflow_error:
+    MOVI  R4, msg_overflow
+    JAL   R31, print_str
+    BRA   abort
+
+rstack_error:
+    MOVI  R4, msg_rstack
+    JAL   R31, print_str
+    BRA   abort
+
+align_error:
+    MOVI  R4, msg_align
+    JAL   R31, print_str
+    BRA   abort
+
+range_error:
+    MOVI  R4, msg_range
+    JAL   R31, print_str
+    BRA   abort
+
+mmio_error:
+    MOVI  R4, msg_mmio
+    JAL   R31, print_str
+    BRA   abort
+
+protect_error:
+    MOVI  R4, msg_protect
+    JAL   R31, print_str
+    BRA   abort
+
+video_error:
+    MOVI  R4, msg_video
+    JAL   R31, print_str
+    BRA   abort
+
+dict_error:
+    MOVI  R4, msg_dict
+    JAL   R31, print_str
+    BRA   abort
+
+does_error:
+    MOVI  R4, msg_does
     JAL   R31, print_str
     BRA   abort
 
@@ -1162,14 +1427,11 @@ skip_next:
 skip_done:
     JR    R29
 
-; Lee la palabra que empieza en R24 y la empaqueta en R4; R5 = cuantos
-; caracteres tenia. Las minusculas se pasan a mayuscula, asi que `dup` y `DUP`
-; son la misma palabra. R6 guarda el inicio, para poder reimprimirla.
+; Delimita la palabra que empieza en R24: la deja entre R25 y R24, con R5 =
+; cuantos caracteres tiene. No toca el buffer.
 read_token:
-    ADDI  R6, R24, 0
-    MOVI  R4, 0
+    ADDI  R25, R24, 0
     MOVI  R5, 0
-    MOVI  R12, 0                ; desplazamiento dentro de la palabra
 token_loop:
     LOADUB R8, R24, 0
     BEQ   R8, R0, token_done
@@ -1177,25 +1439,10 @@ token_loop:
     BEQ   R8, R9, token_done
     MOVI  R9, 0x09
     BEQ   R8, R9, token_done
-
-    ; a mayuscula
-    MOVI  R9, 0x61
-    BLT   R8, R9, token_keep
-    MOVI  R9, 0x7A
-    BLT   R9, R8, token_keep
-    ADDI  R8, R8, -32
-token_keep:
-    MOVI  R9, 4
-    BGE   R5, R9, token_skip    ; mas de cuatro: no cabe, pero se consume
-    SHL   R10, R8, R12
-    OR    R4, R4, R10
-    ADDI  R12, R12, 8
-token_skip:
     ADDI  R5, R5, 1
     ADDI  R24, R24, 1
     BRA   token_loop
 token_done:
-    ADDI  R25, R6, 0            ; inicio de la palabra, para print_token
     JR    R29
 
 ; Reimprime la palabra que acaba de leer read_token, desde R25 hasta R24.
@@ -1286,6 +1533,8 @@ rl_loop:
     MOVI  R9, 0x7F
     BEQ   R4, R9, rl_back
 
+    MOVI  R9, 0x1B
+    BEQ   R4, R9, rl_loop       ; ESC sin nada que interrumpir
     BGE   R11, R12, rl_loop     ; buffer lleno: se ignora
     STOREB R4, R11, 0
     ADDI  R11, R11, 1
@@ -1320,6 +1569,20 @@ key:
     BEQ   R6, R0, key
     LOAD  R4, R20, MMIO_SERIAL_DATA_OFF
     JR    R30
+
+; Si lo primero que espera en la cola es un ESC, corta lo que se este
+; ejecutando. Se mira con PEEK para no comerse lo que se haya tecleado por
+; delante. Usa R5 y R6; vuelve por R30.
+poll_break:
+    LOAD  R5, R20, MMIO_SERIAL_PEEK_OFF
+    MOVI  R6, 0x1B
+    BEQ   R5, R6, break_now
+    JR    R30
+break_now:
+    LOAD  R5, R20, MMIO_SERIAL_DATA_OFF
+    MOVI  R4, msg_break
+    JAL   R31, print_str
+    BRA   abort
 
 ; Manda el byte de R4. Vuelve por R30.
 ;
@@ -1374,8 +1637,10 @@ print_num:
     MOVI  R8, 0                 ; negativo?
     BGE   R4, R0, pn_positive
     MOVI  R8, 1
-    SUB   R4, R0, R4
+    BRA   pn_ready
 pn_positive:
+    SUB   R4, R0, R4            ; se trabaja siempre con el valor <= 0
+pn_ready:
     BNE   R4, R0, pn_loop
     ; El cero no entra en el bucle: no tiene digitos que extraer.
     MOVI  R5, 0x30
@@ -1387,7 +1652,7 @@ pn_loop:
     ADDI  R9, R3, 0             ; la base, que HEX y DECIMAL cambian
     DIV   R10, R4, R9           ; cociente
     MUL   R5, R10, R9
-    SUB   R5, R4, R5            ; resto = n - (n/base)*base
+    SUB   R5, R5, R4            ; digito = (n/base)*base - n, de 0 a base-1
     ; Por encima de 9 los digitos son letras.
     MOVI  R7, 10
     BLT   R5, R7, pn_digit
@@ -1414,97 +1679,155 @@ pn_done:
     JR    R29
 
 ; ---------------------------------------------------------------------------
-; Diccionario: pares (nombre empaquetado, direccion del codigo).
+; Diccionario: una lista enlazada. Cada entrada es
 ;
-; El nombre son hasta cuatro caracteres en mayuscula, little-endian: el primero
-; en el byte bajo. Termina en una entrada con nombre cero.
+;   nombre  en mayuscula, terminado en NUL y relleno hasta multiplo de 4
+;   +0      enlace a la entrada anterior (0 = final de la lista)
+;   +4      flags: bit 0 inmediata, bit 1 definicion compilada, bit 2 hecha con
+;           CREATE, bit 3 SMUDGE (oculta); longitud del nombre en bits 15:8
+;   +8      codigo nativo, o cuerpo si es una definicion compilada
+;
+; La etiqueta apunta a +0, no al nombre. Es una lista enlazada y no una tabla
+; porque `:` anade entradas en RAM que tienen que quedar DELANTE de estas: asi
+; una redefinicion tapa a la de fabrica.
 ; ---------------------------------------------------------------------------
-; Cada entrada son cuatro palabras:
-;
-;   +0  enlace a la entrada anterior (0 = final de la lista)
-;   +4  nombre empaquetado, hasta cuatro caracteres en mayuscula
-;   +8  codigo nativo, o cuerpo si es una definicion compilada
-;   +12 flags: bit 0 inmediata, bit 1 definicion compilada
-;
-; Es una lista enlazada y no una tabla porque `:` anade entradas en RAM que
-; tienen que quedar DELANTE de estas: asi una redefinicion tapa a la de fabrica.
-; Las flags llevan la LONGITUD del nombre en los bits 15:8, ademas de los dos
-; bits de abajo. Sin ella, `dropit` encontraria a `DROP`.
-d_plus:    .word 0,         0x0000002B, w_plus,    0x0100   ; +
-d_minus:   .word d_plus,    0x0000002D, w_minus,   0x0100   ; -
-d_star:    .word d_minus,   0x0000002A, w_star,    0x0100   ; *
-d_slash:   .word d_star,    0x0000002F, w_slash,   0x0100   ; /
-d_dup:     .word d_slash,   0x00505544, w_dup,     0x0300   ; DUP
-d_drop:    .word d_dup,     0x504F5244, w_drop,    0x0400   ; DROP
-d_swap:    .word d_drop,    0x50415753, w_swap,    0x0400   ; SWAP
-d_over:    .word d_swap,    0x5245564F, w_over,    0x0400   ; OVER
-d_neg:     .word d_over,    0x0047454E, w_neg,     0x0300   ; NEG
-d_dot:     .word d_neg,     0x0000002E, w_dot,     0x0100   ; .
-d_dots:    .word d_dot,     0x0000532E, w_dots,    0x0200   ; .S
-d_equals:  .word d_dots,    0x0000003D, w_equals,  0x0100   ; =
-d_less:    .word d_equals,  0x0000003C, w_less,    0x0100   ; <
-d_greater: .word d_less,    0x0000003E, w_greater, 0x0100   ; >
-d_fetch:   .word d_greater, 0x00000040, w_fetch,   0x0100   ; @
-d_store:   .word d_fetch,   0x00000021, w_store,   0x0100   ; !
-d_cr:      .word d_store,   0x00005243, w_cr,      0x0200   ; CR
-; WORDS son cinco letras y solo caben cuatro: se busca por "WORD" mas longitud
-; 5, y por eso al listarlo sale "WORD". Es el empaquetado asomando.
-d_words:   .word d_cr,      0x44524F57, w_words,   0x0500   ; WORDS
-d_colon:   .word d_words,   0x0000003A, w_colon,   0x0100   ; :
-d_semi:    .word d_colon,   0x0000003B, w_semi,    0x0101   ; ;  INMEDIATA
+           .string "+"
+d_plus:    .word 0,          0x0100, w_plus
+           .string "-"
+d_minus:   .word d_plus,     0x0100, w_minus
+           .string "*"
+d_star:    .word d_minus,    0x0100, w_star
+           .string "/"
+d_slash:   .word d_star,     0x0100, w_slash
+           .string "DUP"
+d_dup:     .word d_slash,    0x0300, w_dup
+           .string "DROP"
+d_drop:    .word d_dup,      0x0400, w_drop
+           .string "SWAP"
+d_swap:    .word d_drop,     0x0400, w_swap
+           .string "OVER"
+d_over:    .word d_swap,     0x0400, w_over
+           .string "NEGATE"
+d_negate:  .word d_over,     0x0600, w_neg
+           .string "."
+d_dot:     .word d_negate,   0x0100, w_dot
+           .string ".S"
+d_dots:    .word d_dot,      0x0200, w_dots
+           .string "="
+d_equals:  .word d_dots,     0x0100, w_equals
+           .string "<"
+d_less:    .word d_equals,   0x0100, w_less
+           .string ">"
+d_greater: .word d_less,     0x0100, w_greater
+           .string "@"
+d_fetch:   .word d_greater,  0x0100, w_fetch
+           .string "!"
+d_store:   .word d_fetch,    0x0100, w_store
+           .string "CR"
+d_cr:      .word d_store,    0x0200, w_cr
+           .string "WORDS"
+d_words:   .word d_cr,       0x0500, w_words
+           .string ":"
+d_colon:   .word d_words,    0x0100, w_colon
+           .string ";"
+d_semi:    .word d_colon,    0x0101, w_semi
 ; Control de flujo. Todas INMEDIATAS: se ejecutan mientras se compila.
-d_if:      .word d_semi,    0x00004649, w_if,      0x0201   ; IF
-d_else:    .word d_if,      0x45534C45, w_else,    0x0401   ; ELSE
-d_then:    .word d_else,    0x4E454854, w_then,    0x0401   ; THEN
-d_begin:   .word d_then,    0x49474542, w_begin,   0x0501   ; BEGIN
-d_until:   .word d_begin,   0x49544E55, w_until,   0x0501   ; UNTIL
-d_while:   .word d_until,   0x4C494857, w_while,   0x0501   ; WHILE
-d_repeat:  .word d_while,   0x45504552, w_repeat,  0x0601   ; REPEAT
-d_again:   .word d_repeat,  0x49414741, w_again,   0x0501   ; AGAIN
+           .string "IF"
+d_if:      .word d_semi,     0x0201, w_if
+           .string "ELSE"
+d_else:    .word d_if,       0x0401, w_else
+           .string "THEN"
+d_then:    .word d_else,     0x0401, w_then
+           .string "BEGIN"
+d_begin:   .word d_then,     0x0501, w_begin
+           .string "UNTIL"
+d_until:   .word d_begin,    0x0501, w_until
+           .string "WHILE"
+d_while:   .word d_until,    0x0501, w_while
+           .string "REPEAT"
+d_repeat:  .word d_while,    0x0601, w_repeat
+           .string "AGAIN"
+d_again:   .word d_repeat,   0x0501, w_again
 ; Palabras definidoras. DOES> NO es inmediata: se compila como una normal.
-d_create:  .word d_again,   0x41455243, w_create,  0x0600   ; CREATE
-d_comma:   .word d_create,  0x0000002C, w_comma,   0x0100   ; ,
-d_allot:   .word d_comma,   0x4F4C4C41, w_allot,   0x0500   ; ALLOT
-d_cells:   .word d_allot,   0x4C4C4543, w_cells,   0x0500   ; CELLS
-d_does:    .word d_cells,   0x53454F44, w_does,    0x0500   ; DOES>
+           .string "CREATE"
+d_create:  .word d_again,    0x0600, w_create
+           .string ","
+d_comma:   .word d_create,   0x0100, w_comma
+           .string "ALLOT"
+d_allot:   .word d_comma,    0x0500, w_allot
+           .string "CELLS"
+d_cells:   .word d_allot,    0x0500, w_cells
+           .string "DOES>"
+d_does:    .word d_cells,    0x0500, w_does
 ; Pila
-d_rot:     .word d_does,    0x00544F52, w_rot,     0x0300   ; ROT
-d_nip:     .word d_rot,     0x0050494E, w_nip,     0x0300   ; NIP
-d_tuck:    .word d_nip,     0x4B435554, w_tuck,    0x0400   ; TUCK
-d_2dup:    .word d_tuck,    0x50554432, w_twodup,  0x0400   ; 2DUP
-d_2drop:   .word d_2dup,    0x4F524432, w_twodrop, 0x0500   ; 2DROP
-d_depth:   .word d_2drop,   0x54504544, w_depth,   0x0500   ; DEPTH
-d_pick:    .word d_depth,   0x4B434950, w_pick,    0x0400   ; PICK
+           .string "ROT"
+d_rot:     .word d_does,     0x0300, w_rot
+           .string "NIP"
+d_nip:     .word d_rot,      0x0300, w_nip
+           .string "TUCK"
+d_tuck:    .word d_nip,      0x0400, w_tuck
+           .string "2DUP"
+d_2dup:    .word d_tuck,     0x0400, w_twodup
+           .string "2DROP"
+d_2drop:   .word d_2dup,     0x0500, w_twodrop
+           .string "DEPTH"
+d_depth:   .word d_2drop,    0x0500, w_depth
+           .string "PICK"
+d_pick:    .word d_depth,    0x0400, w_pick
 ; Aritmetica y logica
-d_mod:     .word d_pick,    0x00444F4D, w_mod,     0x0300   ; MOD
-d_abs:     .word d_mod,     0x00534241, w_abs,     0x0300   ; ABS
-d_min:     .word d_abs,     0x004E494D, w_min,     0x0300   ; MIN
-d_max:     .word d_min,     0x0058414D, w_max,     0x0300   ; MAX
-d_1plus:   .word d_max,     0x00002B31, w_oneplus, 0x0200   ; 1+
-d_1minus:  .word d_1plus,   0x00002D31, w_oneminus,0x0200   ; 1-
-d_and:     .word d_1minus,  0x00444E41, w_and,     0x0300   ; AND
-d_or:      .word d_and,     0x0000524F, w_or,      0x0200   ; OR
-d_xor:     .word d_or,      0x00524F58, w_xor,     0x0300   ; XOR
-d_invert:  .word d_xor,     0x45564E49, w_invert,  0x0600   ; INVERT
-d_0eq:     .word d_invert,  0x00003D30, w_zeroeq,  0x0200   ; 0=
-d_0less:   .word d_0eq,     0x00003C30, w_zeroless,0x0200   ; 0<
+           .string "MOD"
+d_mod:     .word d_pick,     0x0300, w_mod
+           .string "ABS"
+d_abs:     .word d_mod,      0x0300, w_abs
+           .string "MIN"
+d_min:     .word d_abs,      0x0300, w_min
+           .string "MAX"
+d_max:     .word d_min,      0x0300, w_max
+           .string "1+"
+d_1plus:   .word d_max,      0x0200, w_oneplus
+           .string "1-"
+d_1minus:  .word d_1plus,    0x0200, w_oneminus
+           .string "AND"
+d_and:     .word d_1minus,   0x0300, w_and
+           .string "OR"
+d_or:      .word d_and,      0x0200, w_or
+           .string "XOR"
+d_xor:     .word d_or,       0x0300, w_xor
+           .string "INVERT"
+d_invert:  .word d_xor,      0x0600, w_invert
+           .string "0="
+d_0eq:     .word d_invert,   0x0200, w_zeroeq
+           .string "0<"
+d_0less:   .word d_0eq,      0x0200, w_zeroless
 ; Texto y base
-d_emit:    .word d_0less,   0x54494D45, w_emit,    0x0400   ; EMIT
-d_space:   .word d_emit,    0x43415053, w_space,   0x0500   ; SPACE
-d_hex:     .word d_space,   0x00584548, w_hex,     0x0300   ; HEX
-d_decimal: .word d_hex,     0x49434544, w_decimal, 0x0700   ; DECIMAL
-d_dotq:    .word d_decimal, 0x0000222E, w_dotquote,0x0201   ; ."  INMEDIATA
+           .string "EMIT"
+d_emit:    .word d_0less,    0x0400, w_emit
+           .string "SPACE"
+d_space:   .word d_emit,     0x0500, w_space
+           .string "HEX"
+d_hex:     .word d_space,    0x0300, w_hex
+           .string "DECIMAL"
+d_decimal: .word d_hex,      0x0700, w_decimal
+           .string ".\""
+d_dotq:    .word d_decimal,  0x0201, w_dotquote
 ; Salida y recursion
-d_exit:    .word d_dotq,    0x54495845, w_exit,    0x0400   ; EXIT
-d_recurse: .word d_exit,    0x55434552, w_recurse, 0x0701   ; RECURSE INMEDIATA
-d_last:    .word d_recurse, 0x00455942, w_bye,     0x0300   ; BYE
+           .string "("
+d_paren:   .word d_dotq,     0x0101, w_paren
+           .string "\\"
+d_bslash:  .word d_paren,    0x0101, w_backslash
+           .string "EXIT"
+d_exit:    .word d_bslash,     0x0400, w_exit
+           .string "RECURSE"
+d_recurse: .word d_exit,     0x0701, w_recurse
+           .string "BYE"
+d_last:    .word d_recurse,  0x0300, w_bye
 
 ; LIT, BRANCH y 0BRANCH estan FUERA de la lista a proposito: no se pueden
-; escribir ni encontrar, solo las coloca el compilador.
-d_lit:     .word 0,         0xFFFFFFFF, w_lit,     0
-d_branch:  .word 0,         0xFFFFFFFF, w_branch,  0
-d_zbranch: .word 0,         0xFFFFFFFF, w_zbranch, 0
-d_dotstr:  .word 0,         0xFFFFFFFF, w_dotstr,  0
+; escribir ni encontrar, solo las coloca el compilador. No tienen nombre.
+d_lit:     .word 0, 0, w_lit
+d_branch:  .word 0, 0, w_branch
+d_zbranch: .word 0, 0, w_zbranch
+d_dotstr:  .word 0, 0, w_dotstr
 
 ; ---------------------------------------------------------------------------
 ; Mensajes
@@ -1525,6 +1848,47 @@ msg_compile_only:
     .string "solo dentro de :\n"
 msg_ctrl:
     .string "control de flujo descuadrado\n"
+msg_overflow:
+    .string "pila llena\n"
+msg_rstack:
+    .string "pila de retorno llena\n"
+msg_align:
+    .string "direccion sin alinear\n"
+msg_range:
+    .string "direccion fuera de memoria\n"
+msg_does:
+    .string "does> sin create\n"
+
+msg_mmio:
+    .string "registro mmio inexistente\n"
+msg_protect:
+    .string "memoria protegida\n"
+msg_video:
+    .string "valor no valido para video\n"
+msg_dict:
+    .string "diccionario lleno\n"
+msg_break:
+    .string "interrumpido\n"
+
+; Registros MMIO de la 19 (ver mmio_decoder.v), pares (primero, ultimo).
+mmio_read:
+    .word MMIO_SYSTEM_BASE, 0x80000018
+    .word MMIO_SERIAL_BASE, 0x80100008
+    .word MMIO_VIDEO_BASE, 0x80200024
+    .word MMIO_CPU_PERF_BASE, 0x81010004
+    .word 0x81010100, 0x81010108
+    .word 0
+mmio_write:
+    .word MMIO_SERIAL_BASE, 0x80100008
+    .word MMIO_VIDEO_BASE, 0x80200024
+    .word 0x81010100, 0x81010108
+    .word 0
+
+csp:
+    .word 0
 
 digit_buffer:
     .word 0, 0, 0
+
+; Todo lo anterior es el programa: `!` no puede escribir por debajo.
+image_end:

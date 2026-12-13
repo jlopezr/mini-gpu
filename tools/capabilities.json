@@ -147,6 +147,7 @@
     "pattern": "cpu_perf_counters\\s*#\\(\\s*\\.PIPELINE\\(1\\),\\s*\\.DCACHE\\(1\\),\\s*\\.MULDIV\\(1\\),\\s*\\.VIDEO\\(1\\)\\)",
     "implies": ["perf_muldiv"]
   },
+  "_comment_atomic_warp_faults": "Un fallo de warp que no deja efectos parciales: lo que ya hubiera escrito el warp antes de fallar se descarta. Solo lo cumplen los simuladores; ningun RTL, que permite efectos parciales. Por eso no tiene `file`, y un caso que lo pide sale `missing atomic_warp_faults` en todas las placas.",
   "atomic_warp_faults": {
     "architecture": "gpu"
   },

@@ -26,7 +26,7 @@ VERSIONS = {
         "capabilities": ("frame_capture", "subword_memory", "calls", "serial",
                          "shift_immediate", "alu_extended", "mul_div",
                          "compare", "large_memory", "input", "fp32",
-                         "minmax", "clz",
+                         "minmax", "clz", "rop",
                          "gpu_core", "gpu_warp_start"),
         "description": "simulador funcional MiniCPU + MiniGPU actual",
     },
@@ -43,7 +43,7 @@ def incompatibility(case: dict, version: str = DEFAULT_VERSION) -> str | None:
     """Qué casos no caben aquí: los que piden algo que el simulador no declara."""
     missing = missing_capabilities(case, capabilities(version))
     if missing:
-        return f"el simulador {version!r} no tiene {', '.join(missing)}"
+        return f"missing {', '.join(missing)}"
     return None
 
 

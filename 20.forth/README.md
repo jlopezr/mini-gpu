@@ -15,7 +15,7 @@ ok> : cuarta cuad cuad ;
 ok> 3 cuarta .
 81
 ok> words
-CUAR CUAD BYE ; : WORD CR ! @ > < = .S . NEG OVER SWAP DROP DUP / * - +
+CUARTA CUAD BYE RECURSE EXIT ." DECIMAL ... OVER SWAP DROP DUP / * - +
 ok> bye
 adios
 ```
@@ -76,28 +76,41 @@ ok> 10 fact
 | `WORDS`                    | Lista el diccionario, de lo más nuevo a lo más viejo |
 | `+` `-` `*` `/`            | Aritmética sobre los dos de arriba                   |
 | `DUP` `DROP` `SWAP` `OVER` | Manipulación de pila                                 |
-| `NEG`                      | Cambia el signo del de arriba                        |
+| `NEGATE`                   | Cambia el signo del de arriba                        |
+| `ROT` `NIP` `TUCK` `PICK`  | Alcanzan más abajo en la pila                        |
+| `2DUP` `2DROP` `DEPTH`     | De dos en dos, y cuántos hay                         |
+| `MOD` `ABS` `MIN` `MAX`    | Más aritmética; también `1+` y `1-`                  |
+| `AND` `OR` `XOR` `INVERT`  | Lógica bit a bit; también `0=` y `0<`                |
+| `EMIT` `SPACE` `."`        | Escriben caracteres y texto                          |
+| `HEX` `DECIMAL`            | Cambian la base                                      |
+| `EXIT` `RECURSE`           | Salir antes; llamarse a sí misma                     |
 | `.`                        | Saca el de arriba y lo imprime                       |
 | `.S`                       | Enseña la pila entera sin tocarla                    |
 | `=` `<` `>`                | Comparan y dejan −1 (cierto) o 0 (falso)             |
 | `@` `!`                    | `dir @` lee memoria; `valor dir !` escribe           |
 | `CR`                       | Salto de línea                                       |
+| `(` ... `)` y `\`          | Comentarios, dentro de una línea                     |
 | `BYE`                      | Para la CPU                                          |
 
 Mayúsculas y minúsculas dan igual: `dup` y `DUP` son la misma palabra.
 
 ## Las tres decisiones que dan forma al programa
 
-**Los nombres caben en cuatro caracteres y se guardan empaquetados en una
-palabra de 32 bits.** `DUP` es `0x00505544`. Así buscar una palabra es comparar
-enteros —siete instrucciones— en vez de recorrer cadenas, y el diccionario son
-dos palabras por entrada. Es una limitación de verdad: `NEGATE` no cabe, y por
-eso la palabra se llama `NEG`.
+**Los nombres se guardan enteros, como en los Forth clásicos.** Cada entrada del
+diccionario es el nombre, el enlace a la anterior, las flags y el código:
 
-Tiene una trampa que costó un bug: como el empaquetado se queda con los cuatro
-primeros caracteres, **`dropit` coincidía con `DROP`** y ejecutaba una palabra
-que nadie había escrito. El intérprete compara ahora también la longitud.
+```text
+"CUARTA\0" + relleno | enlace | flags | código | cuerpo...
+                     ^ la entrada apunta aquí
+```
 
+El nombre va delante para que el código y el cuerpo queden a distancia fija sea
+cual sea su longitud, que se guarda en las flags. Buscar compara primero la
+longitud, y solo si coincide las letras una a una.
+
+**Una palabra no se puede encontrar mientras se define.** `:` le pone el bit
+`SMUDGE` y `;` se lo quita. Por eso `: dup dup * ;` usa el `DUP` anterior en vez
+de llamarse sin fin, y para la recursión está `RECURSE`.
 **`JALR` es lo que hace posible el programa.** El intérprete no puede saber a
 qué código saltar hasta que ha buscado la palabra: el destino sale de una tabla
 en memoria. Sin salto indirecto habría que poner una cadena de comparaciones,
@@ -160,9 +173,39 @@ Se deshace la definición a medias: `HERE` vuelve al principio de la cabecera y
 interno se iría a recorrer memoria. Es el `SMUDGE` de los Forth de verdad, en
 versión pobre.
 
-**Otros límites conocidos**: la pila de datos no comprueba desbordamiento
-—mil palabras y empieza a pisar el buffer de entrada—, la línea son 128 bytes, y
-no hay `MOD` porque `DIV` solo da el cociente.
+## Qué errores atrapa
+
+Ninguno de estos para la CPU: sale un mensaje, se descarta la línea, se vacía la
+pila de datos y, si había una definición a medias, se deshace.
+
+| Mensaje                         | Cuándo                                                     |
+|---------------------------------|------------------------------------------------------------|
+| `pila vacia`                    | Faltan valores, o `PICK` con un número negativo            |
+| `pila llena`                    | Más de 1022 valores                                        |
+| `pila de retorno llena`         | Más de 1023 llamadas anidadas: una recursión sin fin     |
+| `control de flujo descuadrado`  | `IF` sin `THEN`, `BEGIN` sin cerrar, `IF` ... `UNTIL`      |
+| `solo dentro de :`              | `;`, `DOES>`, `IF`... tecleados sueltos                    |
+| `does> sin create`              | La última palabra no la hizo `CREATE`                      |
+| `direccion sin alinear`         | `@` o `!` sobre una dirección que no es múltiplo de 4       |
+| `direccion fuera de memoria`    | `@` o `!` más allá de los 32 MiB                              |
+| `registro mmio inexistente`     | `@` o `!` sobre un registro que la 19 no tiene             |
+| `valor no valido para video`    | Base de framebuffer sin alinear a 16, o modo 3             |
+| `memoria protegida`             | `!` sobre el programa, la pila de retorno o el diccionario |
+| `diccionario lleno`             | `HERE` llegaría a los 2 MiB, o `ALLOT` negativo de más      |
+| `interrumpido`                  | Se pulsó ESC mientras algo corría                         |
+
+El control de flujo se comprueba porque cada dirección pendiente va a la pila con
+una etiqueta que dice si es un hueco o el destino de un bucle, y porque `;` exige
+la misma altura de pila que había en `:`.
+
+**Qué se puede escribir del diccionario**: la zona de datos de las palabras hechas
+con `CREATE`, con lo que variables y arrays funcionan. Las cabeceras y los
+cuerpos de las definiciones, no.
+
+**ESC corta un bucle o una recursión.** Se mira la cola de entrada en cada salto y
+en cada llamada, sin sacar lo que haya. Por eso solo funciona si el ESC es lo
+primero que espera: si antes se ha tecleado otra cosa, no se ve y hay que
+reiniciar.
 
 ## Palabras que definen palabras
 
@@ -211,38 +254,15 @@ la definición ahí. Cuatro instrucciones.
 
 ## Qué le falta para ser un Forth de verdad
 
-Por orden de cuánto se echa en falta:
+**`>R` `R@` `R>`** y, sobre ellos, **`DO` `LOOP` `I`.** La pila de retorno la usa
+el intérprete interno para sus punteros, y mezclarlas requiere cuidado.
 
-**Palabras de pila.** `ROT`, `-ROT`, `PICK`, `ROLL`, `2DUP`, `TUCK`, `NIP`. Con
-solo `DUP DROP SWAP OVER` no se llega al tercer elemento, y eso obliga a usar
-memoria donde bastaría la pila: se ve en el factorial de arriba, que guarda el
-acumulador en `0x00102000` porque no le queda otra. Es lo primero que añadiría.
+**Entrada y texto.** `KEY`, `CHAR`, `S"`, `TYPE`.
 
-**`>R` `R@` `R>`.** Acceso a la pila de retorno desde el programa. Aquí es
-delicado porque esa pila la usa el intérprete interno para sus punteros, y
-mezclarlas requiere cuidado — aunque es exactamente lo que hace Forth.
+**`VARIABLE` y `CONSTANT` de fábrica**, `/MOD`, `*/`, `ROLL`, `BASE`.
 
-**`DO` `LOOP` `I`.** El bucle contado, que guarda índice y límite en la pila de
-retorno. Depende de lo anterior.
-
-**Texto.** `." mensaje"`, `S"`, `TYPE`, `EMIT`, `KEY`, `CHAR`. Ahora mismo un
-programa no puede imprimir nada que no sea un número.
-
-**Bases.** `BASE`, `HEX`, `DECIMAL`. Solo hay decimal.
-
-**Aritmética completa.** `MOD`, `/MOD`, `*/`, `ABS`, `MIN`, `MAX`, y los
-operadores lógicos `AND` `OR` `XOR` `INVERT`. `MOD` no está porque `DIV` solo da
-cociente, pero se calcula con `n - (n/m)*m`.
-
-**Y lo estructural**: `EXIT` y `RECURSE`, `POSTPONE`, `[` `]` `LITERAL` para
-controlar la compilación desde el propio Forth, `IMMEDIATE` como palabra de
-usuario, `FORGET`/`MARKER` para deshacer el diccionario, `CATCH`/`THROW` para
-excepciones, y `EVALUATE` para interpretar una cadena.
-
-Con `CREATE`/`DOES>` dentro, **ya nada de eso pide cambios estructurales**: son
-palabras que se añaden sin tocar el intérprete, y unas cuantas se pueden
-escribir en el propio Forth.
-
+**Y lo estructural**: `'`, `EXECUTE`, `POSTPONE`, `[` `]` `LITERAL`, `IMMEDIATE`,
+`FORGET`/`MARKER`, `CATCH`/`THROW` y `EVALUATE`.
 ## Mapa de memoria
 
 | Dirección | Qué |
@@ -253,7 +273,7 @@ escribir en el propio Forth.
 | `0x00102000` | Memoria libre, para jugar con `@` y `!` |
 | `0x00103000` | Pila de retorno del intérprete interno |
 | `0x00104000` | Diccionario en RAM: aquí añade `:` |
-| `0x80000200` | Puerto serie: `+0` DATA, `+4` STATUS |
+| `0x80100000` | Puerto serie: `+0` DATA, `+4` STATUS |
 
 Como `@` y `!` alcanzan los 32 MiB enteros, desde el propio Forth se puede leer
 y escribir el framebuffer. `0x01000000` es el buffer frontal.
@@ -270,7 +290,7 @@ tools\run-board.ps1 --prototype 19 --program forth.asm --interactive
 (`run-board` resuelve el prototipo y busca `forth.asm` en todo el repo, así que
 funciona desde cualquier directorio.)
 
-Se sale de la consola con Ctrl+]. Sin terminal, desde un script:
+ESC corta lo que se esté ejecutando y Ctrl+] sale de la consola. Sin terminal, desde un script:
 
 ```powershell
 ..\.venv\Scripts\python.exe monitor.py send "2 3 + .`n" --port COM3
@@ -282,7 +302,7 @@ Se sale de la consola con Ctrl+]. Sin terminal, desde un script:
 ..\.venv\Scripts\python.exe -m unittest test_forth -v
 ```
 
-Sesenta y una pruebas que ejecutan el intérprete **de verdad** sobre el simulador
+Ciento veintitrés pruebas que ejecutan el intérprete **de verdad** sobre el simulador
 funcional, metiéndole líneas por la cola de entrada y comprobando lo que
 contesta. No hay placa de por medio: `SerialDevice` de
 [`2.cpu-sim-func`](../2.cpu-sim-func) es el mismo dispositivo que
@@ -293,14 +313,10 @@ Las pruebas cubren lo que se rompe de verdad: el orden de los operandos
 propio camino—, que `.S` no toca la pila, que la línea se abandona entera tras
 un error, y que una división por cero no mata la sesión.
 
-Trece son de `CREATE`/`DOES>`, doce del control de flujo --IF/ELSE/THEN anidados, los tres bucles, y que
-un THEN sin IF avise en vez de escribir en una direccion cualquiera-- y quince
-del compilador: que una definición no se ejecuta al
-definirla, que los números van con LIT, el anidamiento de tres niveles, que
-redefinir tapa a la anterior pero **no** cambia las palabras que ya la usaban
-—se compiló un puntero, no una búsqueda por nombre—, y que un error dentro de
-un : deshace la definición.
-
+También cubren `CREATE`/`DOES>`, el control de flujo, el compilador —una
+definición no se ejecuta al definirla, los números van con `LIT`, redefinir no
+cambia las palabras que ya usaban la anterior y un error dentro de `:` la
+deshace— y los nombres largos.
 **Tres de las pruebas empezaron mal escritas**, y merece la pena saberlo: daba
 por hecho que `1 2 swap drop` deja 1 —deja 2—, que un `-` suelto sería «palabra
 desconocida» —es la resta, con la pila vacía— y que el error imprimiría el

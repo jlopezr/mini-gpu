@@ -180,8 +180,9 @@ class ObservacionesTest(unittest.TestCase):
 class VersionesTest(unittest.TestCase):
     def test_solo_las_carpetas_con_cpu_y_gpu(self):
         carpetas = {v["monitor_path"].parent.name for v in fpga_sys.VERSIONS.values()}
-        self.assertEqual(carpetas, {"36.fpga-cpu-gpu", "37.fpga-cpu-gpu-mk2"})
-        self.assertEqual(set(fpga_sys.VERSIONS), {"cpugpu", "mk2"})
+        self.assertEqual(carpetas, {"36.fpga-cpu-gpu", "37.fpga-cpu-gpu-mk2",
+                                    "44.fpga-cpu-gpu-pipelined-rop-audio"})
+        self.assertEqual(set(fpga_sys.VERSIONS), {"cpugpu", "mk2", "mk3"})
 
     def test_la_36_y_la_37_siguen_siendo_cpu_para_cpu_fpga(self):
         """`fpga-sys` es ADEMAS: no las saca de `fpga-cpu` ni de `fpga-gpu`."""
@@ -229,8 +230,7 @@ class IncompatibilidadTest(unittest.TestCase):
     def test_lo_que_el_rtl_no_expone_se_omite_con_motivo(self):
         caso = self._caso("cases-gpu/alu/r0-hardwired-zero/test.json")
         motivo = fpga_sys.incompatibility(caso, "mk2")
-        self.assertIn("registros de las lanes", motivo)
-        self.assertIn("PC final", motivo)
+        self.assertEqual("unobservable warp pc, warp active_mask, lane registers", motivo)
 
     def test_un_caso_solo_de_memoria_se_ejecuta(self):
         caso = self._caso("cases-gpu/programs/mandelbrot-packed/test.json")
