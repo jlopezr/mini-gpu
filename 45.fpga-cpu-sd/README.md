@@ -1,14 +1,18 @@
 # CPU pipelined con microSD por SPI
 
 Prototipo 45: copia del [42](../42.fpga-cpu-hdmi-audio/) con un bloque nuevo
-para la microSD de la placa. Identificación de monitor `5.45`. El resto (CPU,
+para la microSD de la placa. Identificación de monitor `6.45` (UART a 3 Mbaud y escrituras de bloque de 8 KiB, como el 42). El resto (CPU,
 SDRAM, ROP, vídeo y audio HDMI) es el del 42 y está documentado allí.
+
+Además, aquí el monitor accede a la SDRAM **también con la CPU en marcha**
+(`monitor_mem_adapter_128.v`), para que `/pc` mueva bloques sin pasar por el
+puerto serie de la CPU.
 
 ## Estado
 
 - Fase 1: un byte SPI cada vez, por sondeo. Sin DMA.
 - RTL simulado con `sd_spi_tb.v`; driver y `fopen` probados en el simulador de CPU.
-  **Sin probar en la placa.**
+  En la placa la SD aún no responde; `/pc` funciona.
 
 ## Registros (`0x8080_0000`, EXPERIMENTAL)
 
@@ -93,11 +97,18 @@ Un programa que abra ficheros compila además estas fuentes, con
 `-D MINI_STDIO_FS`:
 
 ```powershell
-python tools\mini-cc 45.fpga-cpu-sd\programs\vfs_test.c runtime\src\vfs.c runtime\src\vfs_sd.c runtime\src\vfs_pc.c runtime\src\sd.c runtime\fatfs\diskio.c runtime\fatfs\ff.c runtime\fatfs\ffunicode.c runtime\src\stdio.c runtime\src\string.c -D MINI_STDIO_FS -o vfs_test.bin
+python tools\mini-cc 45.fpga-cpu-sd\programs\vfs_test.c runtime\src\vfs.c runtime\src\vfs_sd.c runtime\src\vfs_pc.c runtime\src\vfs_dcache.inc runtime\src\sd.c runtime\fatfs\diskio.c runtime\fatfs\ff.c runtime\fatfs\ffunicode.c runtime\src\stdio.c runtime\src\string.c -D MINI_STDIO_FS -o vfs_test.bin
 ```
 
 En la placa, la carpeta la sirve el monitor, por el puerto serie de la CPU.
 `--run` arranca la CPU cuando ya se está escuchando:
+
+Las transferencias de 512 bytes o más van **directas a la SDRAM**: el programa
+pide por `SERIAL` «este trozo del fichero, en esta dirección», el PC usa
+`WRITE_BLOCK` o `READ_BLOCK` y contesta cuántos bytes fueron. Mandar la petición
+ya vacía el búfer de escrituras de la CPU; al recibir datos, `vfs_pc.c` invalida
+la D-cache con `ROPWAIT INV`. Con el simulador o con otra placa el PC rechaza la
+petición y todo va por el puerto serie.
 
 ```powershell
 python 45.fpga-cpu-sd\monitor.py uart --fs carpeta --run    # terminal y ficheros
@@ -121,10 +132,32 @@ python 2.cpu-sim-func\minicpu_sim.py vfs_test.bin --sd-image card.img --serial-f
 conservar. [`programs/fs_test.c`](programs/fs_test.c) solo lee y
 [`programs/vfs_test.c`](programs/vfs_test.c) escribe `SALIDA.BIN` en la carpeta del PC.
 
+## Medido en la placa (2026-12-13)
+
+Con el *latency timer* del FTDI a 1 ms (Administrador de dispositivos; de
+fábrica son 16 ms y domina todo).
+
+| `/pc` | Trozo | KB/s |
+|---|---|---|
+| `fread` directo | 32 KiB / 4 KiB / 512 B | 280 / 250 / 122 |
+| `fread` por serie | 256 B | 68 |
+| `fwrite` directo | 32 KiB / 4 KiB | 124 / 118 |
+| `fwrite` por serie | 256 B | 42 |
+
+Cargar un programa: 286 KB/s. Las escrituras van a menos porque `READ_BLOCK`
+devuelve como mucho 256 bytes por comando.
+
+## Síntesis
+
+- **apio no cierra timing**: CLK se queda en 48,55 MHz de 50 con la semilla 1, y
+  las semillas 9 a 20 salen peor. El bitstream funciona en la placa, sin margen.
+- **El bitstream de Diamond no sirve**, aunque cierra timing: la FIFO de entrada
+  de `SERIAL` devuelve bytes antiguos (la cuenta es correcta). Sin causa
+  conocida.
+
 ## Pendiente
 
-- En la placa (2026-12-13) responden el monitor y `/pc`; **la SD no contesta a
-  CMD0** (`R1=0xff`), sin causa conocida todavia.
+- La SD **no contesta a CMD0** (`R1=0xff`), sin causa conocida todavía.
 - Fase 2: DMA a SDRAM, con `ROPWAIT.INV` para invalidar la D-cache.
 - Escritura en la SD y un volumen `/ram`, si hacen falta.
 - La SD solo está emulada en el simulador de CPU (no en `sim-sys`).

@@ -11,10 +11,16 @@
  *
  *   - la ventana de registros de video en 0x80000000, que el monitor usa para
  *     mover el framebuffer y pedir swaps desde el PC sin escribir un programa;
- *   - «el monitor posee la memoria solo con la CPU parada». Los registros de
- *     video son la excepcion deliberada: responden tambien con la CPU en
- *     marcha, porque no hay coherencia que romper y el contador de frames solo
- *     sirve si se puede leer mientras un programa dibuja.
+ *   - la memoria la comparten el monitor y la CPU. Hasta la 42 el monitor solo
+ *     tocaba la SDRAM con la CPU parada; aqui tambien con la CPU en marcha, para
+ *     que /pc escriba bloques directamente donde el programa los pide. La
+ *     coherencia pasa a ser cosa del protocolo:
+ *       . lo que el PC lee tiene que estar en SDRAM: cualquier acceso MMIO de
+ *         la CPU (p.ej. mandar la peticion por SERIAL) vacia su bufer de
+ *         escrituras y espera la confirmacion;
+ *       . lo que el PC escribe puede seguir viejo en la D-cache: el programa
+ *         la invalida (ROPWAIT INV) antes de leerlo, y no escribe en el bloque
+ *         mientras tanto.
  *
  * EL PULSO. El monitor pide memoria con un pulso de UN ciclo, no con un nivel
  * mantenido hasta `ready` como la CPU y el video. Esto ya costo una vez que la
@@ -32,8 +38,9 @@ module monitor_mem_adapter_128 #(
     input  wire        init_done,
     input  wire        cpu_halted,
     // Alto mientras el bufer de combinacion de escrituras del camino de datos
-    // tenga algo sin volcar. Hay que esperarlo: la CPU para, el PC lee
-    // inmediatamente y sin esto veria la memoria de antes del ultimo frame.
+    // tenga algo sin volcar. Con la CPU parada hay que esperarlo: el PC lee
+    // inmediatamente y sin esto veria la memoria de antes del ultimo frame. Con
+    // la CPU en marcha NO se espera: podria no bajar nunca.
     input  wire        wb_dirty,
 
     // Lado monitor: identico al que ya usaba monitor.v.
@@ -152,7 +159,7 @@ module monitor_mem_adapter_128 #(
               mmio_write_data <= mem_write_word_enable
                                ? mem_write_word : {4{mem_write_data}};
               state <= ST_MMIO;
-            end else if (!cpu_halted || !init_done || !address_in_sdram) begin
+            end else if (!init_done || !address_in_sdram) begin
               mem_ready <= 1'b1;
               mem_error <= 1'b1;
             end else begin
@@ -173,13 +180,13 @@ module monitor_mem_adapter_128 #(
               // La peticion ya esta capturada; si el bufer de escrituras
               // todavia tiene algo, se espera a que lo vuelque antes de tocar
               // la SDRAM.
-              state <= wb_dirty ? ST_WAIT_FLUSH : ST_ISSUE;
+              state <= (cpu_halted && wb_dirty) ? ST_WAIT_FLUSH : ST_ISSUE;
             end
           end
         end
 
         ST_WAIT_FLUSH:
-          if (!wb_dirty) state <= ST_ISSUE;
+          if (!wb_dirty || !cpu_halted) state <= ST_ISSUE;
 
         ST_ISSUE:
           if (req_ready) state <= ST_WAIT;

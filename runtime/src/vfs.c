@@ -1,6 +1,6 @@
 /* vfs.c - fopen y compania repartidos entre volumenes por la ruta.
  *
- * Se compila junto a stdio.c, vfs_sd.c, vfs_pc.c, sd.c y runtime/fatfs/
+ * Se compila junto a stdio.c, vfs_sd.c, vfs_pc.c, vfs_dcache.inc, sd.c y runtime/fatfs/
  * (diskio.c, ff.c, ffunicode.c), con -D MINI_STDIO_FS para que stdio.c no ponga
  * sus versiones que siempre fallan. Las rutas y montajes, en minifs.h.
  */

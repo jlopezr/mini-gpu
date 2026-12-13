@@ -1,8 +1,9 @@
 """El lado PC del volumen /pc (runtime/src/vfs_pc.c): sirve una carpeta.
 
 El programa pide por el puerto serie y esto contesta. Lo usan `monitor.py`
-(uart/input --fs) y los simuladores (--serial-fs). Aqui solo hay bytes: quien lo
-usa mueve los bytes entre la placa y `feed` / `outbox`.
+(uart/input --fs) y los simuladores (--serial-fs). Quien lo usa mueve los bytes
+entre la placa y `feed` / `outbox`; las transferencias directas ('r', 'w') usan
+ademas `memory`, que accede a la SDRAM de la placa.
 
 Trama, en los dos sentidos:
 
@@ -15,6 +16,8 @@ que el programa manda fuera de una trama es texto suyo y se devuelve tal cual.
     'O'  modo(r/w/a) ruta                -> manejador(8) tamano(32)
     'R'  manejador(8) pos(32) n(16)      -> hasta n bytes
     'W'  manejador(8) pos(32) datos      -> escritos(16)
+    'r'  manejador(8) pos(32) n(16) dir(32) -> leidos(16), ya puestos en `dir`
+    'w'  manejador(8) pos(32) n(16) dir(32) -> escritos(16), sacados de `dir`
     'C'  manejador(8)                    -> -     (fichero o carpeta)
     'D'  ruta ("" es la carpeta servida) -> manejador(8)
     'N'  manejador(8)                    -> tipo(8) tamano(32) nombre, o nada
@@ -30,11 +33,47 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 
+from tools.monitor_protocol import MAX_WRITE_BLOCK_SIZE, MonitorError
+
 MAGIC = b"\x1cF"
 MAX_OPEN = 8
 MAX_READ = 4096
 OK, FAILED = 0, 1
 DT_DIR, DT_REG = 4, 8           # los de runtime/include/dirent.h
+RAM_END = 0x0200_0000           # las directas no salen de la SDRAM
+
+
+class BoardMemory:
+    """La SDRAM de la placa vista por el monitor con la CPU en marcha.
+
+    Solo algunos bitstreams lo permiten (la 45): antes de la primera
+    transferencia se lee un byte, y si el monitor lo rechaza se contesta que no
+    hay transferencias directas sin haber escrito nada.
+    """
+
+    def __init__(self, client):
+        self.client = client
+        self.usable = None
+
+    def _check(self, address: int) -> None:
+        if self.usable is None:
+            try:
+                self.client.read_memory(address, 1)
+                if self.client.get_version().major >= 6:
+                    self.client.MAX_WRITE_BLOCK_SIZE = MAX_WRITE_BLOCK_SIZE
+                self.usable = True
+            except MonitorError:
+                self.usable = False
+        if not self.usable:
+            raise ValueError("el monitor no accede con la CPU en marcha")
+
+    def read(self, address: int, count: int) -> bytes:
+        self._check(address)
+        return self.client.read_memory(address, count)
+
+    def write(self, address: int, data: bytes) -> None:
+        self._check(address)
+        self.client.write_memory(address, data)
 
 
 class Listing:
@@ -69,6 +108,7 @@ class RemoteFs:
         self.outbox = bytearray()      # respuestas pendientes de mandar
         self.pending = bytearray()     # trama a medio llegar
         self.files: dict[int, object] = {}
+        self.memory = None             # BoardMemory: la pone `pump`
 
     # ---- tramas -------------------------------------------------------------
 
@@ -124,6 +164,20 @@ class RemoteFs:
             stream = self.files[handle]
             stream.seek(position)
             written = stream.write(payload[5:])
+            stream.flush()
+            return struct.pack("<H", written)
+        if operation in ("r", "w"):
+            handle, position, count, address = struct.unpack("<BIHI", payload)
+            stream = self.files[handle]
+            if self.memory is None or address + count > RAM_END:
+                raise ValueError("sin transferencia directa")
+            stream.seek(position)
+            if operation == "r":
+                data = stream.read(count)
+                if data:
+                    self.memory.write(address, data)
+                return struct.pack("<H", len(data))
+            written = stream.write(self.memory.read(address, count))
             stream.flush()
             return struct.pack("<H", written)
         if operation == "C":
@@ -187,6 +241,8 @@ def pump(client, server: RemoteFs, on_text) -> bool:
 
     Devuelve si hubo trafico, para que quien llama no duerma entre vueltas.
     """
+    if server.memory is None and hasattr(client, "read_memory"):
+        server.memory = BoardMemory(client)
     # Con una respuesta a medias no se pregunta: cada ida y vuelta cuesta lo
     # que tarde el FTDI (16 ms de fabrica en Windows). Si la cola de la placa
     # esta llena, si, para no quedarse los dos esperando.

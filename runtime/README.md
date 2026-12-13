@@ -44,7 +44,7 @@ una carpeta crezca, se divide en subcarpetas (`include/gpu/`…), con los nombre
 | [`stdio.c`](src/stdio.c) | Formatter y sinks de texto serie, consola HDMI o buffer | `stdio.h`, `console.h`, `mmio.h` |
 | [`audio.c`](src/audio.c) | Configuración MMIO y productor C del ring PCM para el DMA AUDIO | `audio.h`, `mmio.h` |
 | [`sd.c`](src/sd.c) | microSD por SPI, por sectores (45) | `sd.h`, `mmio.h` |
-| [`vfs.c`](src/vfs.c), [`vfs_sd.c`](src/vfs_sd.c), [`vfs_pc.c`](src/vfs_pc.c) | `fopen` sobre la microSD (`/sd`) y una carpeta del PC (`/pc`, con `dirent.h`), con `-D MINI_STDIO_FS` | `minifs.h`, `sd.c`, `fatfs/` |
+| [`vfs.c`](src/vfs.c), [`vfs_sd.c`](src/vfs_sd.c), [`vfs_pc.c`](src/vfs_pc.c), [`vfs_dcache.inc`](src/vfs_dcache.inc) | `fopen` sobre la microSD (`/sd`) y una carpeta del PC (`/pc`, con `dirent.h`), con `-D MINI_STDIO_FS` | `minifs.h`, `sd.c`, `fatfs/` |
 | [`putpixel.inc`](src/putpixel.inc) | `putpixel` | `R1` = buffer trasero, `R24` = 640 |
 | [`drawline.inc`](src/drawline.inc) | `drawline`, Bresenham de ocho octantes | `putpixel.inc`, que incluye él solo |
 | [`sin256.inc`](src/sin256.inc) | `sin_table`, 256 entradas Q16.16 en `.rodata` | — |

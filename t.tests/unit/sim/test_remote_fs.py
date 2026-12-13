@@ -103,6 +103,31 @@ class RemoteFsTest(unittest.TestCase):
         self.assertEqual(1, self.ask("C", b"\x05")[0])
         self.assertEqual(1, self.ask("Z")[0])
 
+    def test_transferencias_directas(self):
+        class Memory:
+            def __init__(self):
+                self.data = bytearray(64)
+
+            def read(self, address, count):
+                return bytes(self.data[address:address + count])
+
+            def write(self, address, data):
+                self.data[address:address + len(data)] = data
+
+        handle = self.ask("O", b"rhola.txt")[1][:1]
+        request = handle + struct.pack("<IHI", 5, 100, 16)
+        self.assertEqual(1, self.ask("r", request)[0])          # sin memoria
+        self.server.memory = memory = Memory()
+        self.assertEqual((0, struct.pack("<H", 3)), self.ask("r", request))
+        self.assertEqual(b"PC\n", bytes(memory.data[16:19]))
+        fuera = handle + struct.pack("<IHI", 0, 4, 0x01FF_FFFE)
+        self.assertEqual(1, self.ask("r", fuera)[0])
+        copy = self.ask("O", b"wcopia.txt")[1][:1]
+        self.assertEqual((0, struct.pack("<H", 3)),
+                         self.ask("w", copy + struct.pack("<IHI", 0, 3, 16)))
+        self.assertEqual((0, b""), self.ask("C", copy))
+        self.assertEqual(b"PC\n", (self.root / "copia.txt").read_bytes())
+
     def test_pump_respeta_el_control_de_flujo(self):
         class Board:
             def __init__(self):

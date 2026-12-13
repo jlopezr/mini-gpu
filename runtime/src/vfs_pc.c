@@ -6,6 +6,12 @@
  *
  * El programa lleva la posicion de cada fichero; el PC no guarda ninguna, asi
  * que fseek no genera trafico. Todas las esperas tienen limite.
+ *
+ * Las transferencias grandes no pasan los datos por el puerto serie: se pide
+ * "este trozo en esta direccion" ('r' y 'w') y el PC los lee o escribe
+ * directamente en SDRAM con la CPU en marcha. Si contesta que no puede
+ * (simulador, otro bitstream), todo va por el puerto como antes. Mandar la
+ * peticion, que es MMIO, ya deja en SDRAM lo que la CPU hubiera escrito.
  */
 #include <dirent.h>
 #include <mmio.h>
@@ -14,6 +20,7 @@
 #include "vfs.h"
 
 int serial_putc(int c);                 /* stdio.c */
+void vfs_dcache_invalidate(void);       /* vfs_dcache.inc */
 
 #define MAGIC0          0x1Cu
 #define MAGIC1          0x46u
@@ -21,12 +28,15 @@ int serial_putc(int c);                 /* stdio.c */
 #define WAIT_REPLY      8000000u        /* con el PC presente: varios segundos */
 #define READ_CHUNK      1024u
 #define WRITE_CHUNK     256u
+#define BLOCK_MIN       512u            /* por debajo no compensa la peticion */
+#define BLOCK_CHUNK     32768u
 
 static int presence;                    /* 0 sin preguntar, 1 hay, -1 no hay */
 static unsigned handles[VFS_FILES];
 static long positions[VFS_FILES];
 static long sizes[VFS_FILES];
 static unsigned dir_handles[VFS_DIRS];
+static int no_blocks;                   /* el PC ha rechazado una directa */
 
 static int receive(unsigned limit) {
     unsigned waited;
@@ -120,18 +130,44 @@ static int pc_close(int slot) {
     return reply(0, 0, WAIT_REPLY) == 0 ? 0 : -1;
 }
 
+/* Pide al PC que mueva `count` bytes entre el fichero y `address`. Devuelve
+ * cuantos, o -1 si no puede. */
+static long block(int operation, int slot, const void *address,
+                  unsigned count) {
+    unsigned char answer[2];
+
+    send_header(operation, 11);
+    serial_putc((int)handles[slot]);
+    send_word((unsigned)positions[slot], 4);
+    send_word(count, 2);
+    send_word((unsigned)address, 4);
+    if (reply(answer, sizeof answer, WAIT_REPLY) != 2) {
+        no_blocks = 1;
+        return -1;
+    }
+    return (long)((unsigned)answer[0] | ((unsigned)answer[1] << 8));
+}
+
 static unsigned pc_read(int slot, void *buffer, unsigned count) {
     unsigned char *out = (unsigned char *)buffer;
     unsigned done = 0;
 
     while (done < count) {
         unsigned ask = count - done < READ_CHUNK ? count - done : READ_CHUNK;
-        long got;
-        send_header('R', 7);
-        serial_putc((int)handles[slot]);
-        send_word((unsigned)positions[slot], 4);
-        send_word(ask, 2);
-        got = reply(out + done, ask, WAIT_REPLY);
+        long got = -1;
+        if (!no_blocks && count - done >= BLOCK_MIN) {
+            ask = count - done < BLOCK_CHUNK ? count - done : BLOCK_CHUNK;
+            got = block('r', slot, out + done, ask);
+            if (got >= 0) vfs_dcache_invalidate();
+            else ask = count - done < READ_CHUNK ? count - done : READ_CHUNK;
+        }
+        if (got < 0) {
+            send_header('R', 7);
+            serial_putc((int)handles[slot]);
+            send_word((unsigned)positions[slot], 4);
+            send_word(ask, 2);
+            got = reply(out + done, ask, WAIT_REPLY);
+        }
         if (got <= 0) break;
         done += (unsigned)got;
         positions[slot] += got;
@@ -148,6 +184,16 @@ static unsigned pc_write(int slot, const void *buffer, unsigned count) {
         unsigned char answer[2];
         unsigned part = count - done < WRITE_CHUNK ? count - done : WRITE_CHUNK;
         unsigned i;
+        if (!no_blocks && count - done >= BLOCK_MIN) {
+            unsigned whole = count - done < BLOCK_CHUNK ? count - done
+                                                        : BLOCK_CHUNK;
+            if (block('w', slot, in + done, whole) == (long)whole) {
+                done += whole;
+                positions[slot] += (long)whole;
+                if (positions[slot] > sizes[slot]) sizes[slot] = positions[slot];
+                continue;
+            }
+        }
         send_header('W', part + 5u);
         serial_putc((int)handles[slot]);
         send_word((unsigned)positions[slot], 4);
