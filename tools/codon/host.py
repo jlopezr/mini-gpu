@@ -128,7 +128,8 @@ class Host:
     def set(self, target, index, name, value):
         """Copia un campo del motor nativo en el objeto equivalente del espejo."""
         s = self.system
-        obj = {"system": s, "cpu": s.cpu, "gpu": s.gpu, "gpu.system": s.gpu.system,
+        obj = {"system": s, "cpu": s.cpu, "cpu.rop": s.cpu.rop,
+               "gpu": s.gpu, "gpu.system": s.gpu.system,
                "sm": s.gpu.system.streaming_multiprocessor}.get(target)
         if target == "profile":
             setattr(self, f"native_{name}", value)

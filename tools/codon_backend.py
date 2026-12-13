@@ -153,6 +153,8 @@ def _plain(value):
         return bytes(value).hex()
     if isinstance(value, (set, frozenset)):
         return sorted(value)
+    if hasattr(value, "__dict__"):      # subunidades con estado propio (cpu.rop)
+        return _fields(value)
     raise TypeError(f"no serializable: {type(value).__name__}")
 
 

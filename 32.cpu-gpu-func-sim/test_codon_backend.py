@@ -159,7 +159,9 @@ class CodonBackendTest(unittest.TestCase):
                 proc=subprocess.run([str(self.binary),str(CASES/'launch/launch.asm'),*options],
                                     env=self.env,text=True,capture_output=True)
                 self.assertEqual(proc.returncode,2,proc.stdout+'\n'+proc.stderr)
-                self.assertIn('Simulador:',proc.stderr)
+                # Los límites los valida argparse (cli_common); el resto, el simulador.
+                expected='error: argument' if options[0]=='--run-limit' else 'Simulador:'
+                self.assertIn(expected,proc.stderr)
 
     def test_simt_paths_and_barrier(self):
         self.source(self.mixed('''

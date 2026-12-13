@@ -36,6 +36,13 @@ def export(h, s: CpuGpuSystem) -> None:
     h.set("cpu", 0, "error_code", c.error_code)
     h.set("cpu", 0, "error_pc", c.error_pc)
     h.set("cpu", 0, "instructions_executed", c.instructions_executed)
+    r = c.rop
+    h.set("cpu.rop", 0, "params", r.params)
+    h.set("cpu.rop", 0, "mode", r.mode)
+    h.set("cpu.rop", 0, "queue", r.queue)
+    h.set("cpu.rop", 0, "sticky_error", r.sticky_error)
+    h.set("cpu.rop", 0, "config", r.config)
+    h.set("cpu.rop", 0, "config_written", r.config_written)
     g = s.gpu
     h.set("gpu", 0, "live", g.live)
     h.set("gpu", 0, "done", g.done)
