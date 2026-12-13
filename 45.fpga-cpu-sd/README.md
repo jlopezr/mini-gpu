@@ -127,6 +127,9 @@ python 2.cpu-sim-func\minicpu_sim.py fs_test.bin --sd-image card.img
 python 2.cpu-sim-func\minicpu_sim.py vfs_test.bin --sd-image card.img --serial-fs carpeta
 ```
 
+Para empezar, [`programs/vfs_pc_demo.c`](programs/vfs_pc_demo.c) lee un fichero de la
+carpeta del PC y escribe otro; no necesita tarjeta.
+
 [`programs/sd_test.c`](programs/sd_test.c) prueba el driver y
 **escribe en el sector 1**: en la placa, solo con una tarjeta sin nada que
 conservar. [`programs/fs_test.c`](programs/fs_test.c) solo lee y
