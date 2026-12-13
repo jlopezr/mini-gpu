@@ -95,7 +95,7 @@ class ForthTest(unittest.TestCase):
 
     def test_negativos(self):
         self.assertIn("\n-5\n", self.responde("3 8 - .\n"))
-        self.assertIn("\n-7\n", self.responde("7 neg .\n"))
+        self.assertIn("\n-7\n", self.responde("7 negate .\n"))
         self.assertIn("\n-3\n", self.responde("-3 .\n"))
 
     def test_cero(self):
@@ -184,8 +184,7 @@ class ForthTest(unittest.TestCase):
         self.assertIn("? -x", self.responde("-x\n"))
 
     def test_nombre_de_mas_de_cuatro_letras(self):
-        """No cabe en el diccionario empaquetado, y se dice en vez de acertar
-        por casualidad con los cuatro primeros caracteres."""
+        """Que empiece como `DROP` no basta: se compara el nombre entero."""
         salida = self.responde("dropit\n")
         self.assertIn("? dropit", salida)
 
@@ -602,6 +601,214 @@ class ExitRecurseTest(unittest.TestCase):
 
     def test_recurse_fuera_de_una_definicion(self):
         self.assertIn("solo dentro de :", self.responde("recurse\n"))
+
+
+class NamesTest(unittest.TestCase):
+    """Nombres de longitud variable y SMUDGE."""
+
+    def responde(self, entrada: str) -> str:
+        return run_forth(entrada + "bye\n")
+
+    def test_nombres_que_solo_cambian_al_final(self):
+        salida = self.responde(": cubo1 111 . ;\n: cubo2 222 . ;\ncubo1\ncubo2\n")
+        self.assertIn("\n111\n", salida)
+        self.assertIn("\n222\n", salida)
+
+    def test_nombres_de_todos_los_restos_de_cuatro(self):
+        """El relleno del nombre es donde se rompe una cabecera mal alineada."""
+        for nombre in ("a", "ab", "abc", "abcd", "abcde", "un-nombre-bien-largo"):
+            with self.subTest(nombre=nombre):
+                salida = self.responde(f": {nombre} 7 . ;\n{nombre.upper()}\nwords\n")
+                self.assertIn("\n7\n", salida)
+                self.assertIn(f"\n{nombre.upper()} BYE RECURSE ", salida)
+
+    def test_words_ensena_los_nombres_enteros(self):
+        salida = self.responde("words\n")
+        for nombre in ("RECURSE", "DECIMAL", "INVERT", "REPEAT", "NEGATE"):
+            self.assertIn(f" {nombre} ", salida)
+
+    def test_redefinir_usando_la_anterior(self):
+        salida = self.responde(": dup dup * ;\n3 dup .\n")
+        self.assertIn("\n9\n", salida)
+        self.assertNotIn("pila vacia", salida)
+
+    def test_la_palabra_no_se_ve_hasta_el_punto_y_coma(self):
+        self.assertIn("? nueva", self.responde(": nueva nueva ;\n"))
+
+    def test_create_tras_allot_impar(self):
+        salida = self.responde("create x 1 allot\n: y 5 . ;\ny\n")
+        self.assertIn("\n5\n", salida)
+
+    def test_abortar_recupera_el_espacio_del_nombre(self):
+        salida = self.responde("create a a .\n"
+                               ": un-nombre-bien-largo pepe ;\n"
+                               "create b b .\n")
+        a, b = (int(x) for x in salida.split("\n") if x.isdigit())
+        self.assertEqual(b - a, 16)     # la entrada `b`: nombre (4) + cabecera (12)
+
+class RobustnessTest(unittest.TestCase):
+    """Entradas que antes paraban la CPU o corrompian la sesion."""
+
+    def avisa(self, entrada: str, mensaje: str) -> None:
+        """Sale el mensaje y el interprete sigue entero en la linea siguiente."""
+        salida = run_forth(entrada + "2 3 + .\nbye\n")
+        self.assertIn(mensaje, salida)
+        self.assertIn("\n5\n", salida)
+        self.assertIn("adios", salida)
+
+    def test_direccion_sin_alinear(self):
+        self.avisa("1 @\n", "sin alinear")
+        self.avisa("7 2 !\n", "sin alinear")
+
+    def test_direccion_fuera_de_memoria(self):
+        self.avisa("100000000 @\n", "fuera de memoria")
+        self.avisa("7 100000000 !\n", "fuera de memoria")
+
+    def test_coma_tras_un_allot_impar(self):
+        salida = run_forth("create x 1 allot 5 ,\nx 4 + @ .\nbye\n")
+        self.assertIn("\n5\n", salida)
+
+    def test_control_sin_cerrar(self):
+        for cuerpo in ("1 if", "begin", "begin 1 while", "1 if else"):
+            with self.subTest(cuerpo=cuerpo):
+                self.avisa(f": x {cuerpo} ;\n", "descuadrado")
+                self.assertIn("? x", run_forth(f": x {cuerpo} ;\nx\nbye\n"))
+
+    def test_control_cruzado(self):
+        for cuerpo in ("1 if 1 until", "begin then", "begin else",
+                       "1 if repeat", "1 while"):
+            with self.subTest(cuerpo=cuerpo):
+                self.avisa(f": x {cuerpo} ;\n", "descuadrado")
+
+    def test_then_no_toca_los_valores_de_antes(self):
+        self.avisa("5\n: y then ;\n", "descuadrado")
+        self.avisa("4096 1\n: y then ;\n", "descuadrado")
+
+    def test_definir_con_valores_en_la_pila(self):
+        salida = run_forth("7\n: y 1 if 2 . then ;\ny .\nbye\n")
+        self.assertIn("\n2\n7\n", salida)
+
+    def test_punto_y_coma_suelto(self):
+        self.avisa("1 allot ;\n", "solo dentro de :")
+
+    def test_recursion_sin_fin(self):
+        self.avisa(": r recurse ;\nr\n", "pila de retorno llena")
+        self.avisa(": r recurse ;\n: s r ;\ns\n", "pila de retorno llena")
+
+    def test_recursion_honda_pero_finita(self):
+        salida = run_forth(": b dup 0 > if 1- recurse then ;\n1000 b .\nbye\n")
+        self.assertIn("\n0\n", salida)
+
+    def test_pila_llena_en_un_bucle(self):
+        self.avisa(": f begin 1 again ;\nf\n", "pila llena")
+        self.avisa(": f 1 begin 2dup again ;\n2 f\n", "pila llena")
+
+    def test_pila_llena_tecleando(self):
+        self.avisa(": f begin dup 1022 < while dup 1+ repeat ;\n0 f\ndup dup\n",
+                   "pila llena")
+
+    def test_un_error_vacia_la_pila(self):
+        self.assertIn("<0>", run_forth("1 2 3 foo\n.s\nbye\n"))
+
+    def test_does_suelto(self):
+        self.avisa("does>\n", "solo dentro de :")
+        self.avisa("create x\ndoes>\n", "solo dentro de :")
+
+    def test_does_sin_create(self):
+        self.avisa(": d does> ;\n: z ;\nd\n", "does> sin create")
+
+    def test_pick_negativo(self):
+        self.avisa("1 2 -3 pick\n", "pila vacia")
+
+    def test_comentarios(self):
+        salida = run_forth("1 ( 2 3 ) . \\ 4 . foo\n: x ( a -- ) . ; \\ eco\n"
+                           "9 x\nbye\n")
+        self.assertIn("\n1\n", salida)
+        self.assertIn("\n9\n", salida)
+        self.assertNotIn("? ", salida)
+
+    def test_extremos_de_32_bits(self):
+        salida = run_forth("-2147483648 .\n2147483647 .\n"
+                           "hex -80000000 . decimal\nbye\n")
+        for texto in ("-2147483648", "2147483647", "-80000000"):
+            self.assertIn(f"\n{texto}\n", salida)
+
+
+class ProtectionTest(unittest.TestCase):
+    """MMIO inexistente, diccionario, memoria protegida y ESC."""
+
+    def avisa(self, entrada: str, mensaje: str) -> None:
+        salida = run_forth(entrada + "2 3 + .\nbye\n")
+        self.assertIn(mensaje, salida)
+        self.assertIn("\n5\n", salida)
+        self.assertIn("adios", salida)
+
+    def test_mmio_inexistente(self):
+        for entrada in ("-4 @", "hex 80000000 1c + @ decimal",
+                        "hex 80300000 @ decimal", "1 hex 80000000 decimal !"):
+            with self.subTest(entrada=entrada):
+                self.avisa(entrada + "\n", "registro mmio inexistente")
+
+    def test_mmio_que_existe(self):
+        salida = run_forth("hex 80100004 @ drop 80000000 @ drop\n"
+                           "41 80100000 ! cr\nbye\n")
+        self.assertIn("\nA\n", salida)
+        self.assertNotIn("mmio", salida)
+
+    def test_valores_que_video_rechaza(self):
+        self.avisa("3 hex 80200000 decimal !\n", "no valido para video")
+        self.avisa("4 hex 80200004 decimal !\n", "no valido para video")
+        self.avisa("8 hex 80200008 decimal !\n", "no valido para video")
+
+    def test_allot_fuera_de_rango(self):
+        for entrada in ("100000000 allot", "-100000000 allot", "-64 allot",
+                        "create x -16 allot", "2147483647 allot"):
+            with self.subTest(entrada=entrada):
+                self.avisa(entrada + "\n", "diccionario lleno")
+
+    def test_allot_negativo_devuelve_lo_reservado(self):
+        salida = run_forth("create x 16 allot -16 allot 7 , x @ .\nbye\n")
+        self.assertIn("\n7\n", salida)
+
+    def test_diccionario_lleno_compilando_y_con_coma(self):
+        casi = 0x001FFF00 - 0x00104000 - 64
+        self.avisa(f"create x {casi} allot\n: f begin 1 , again ;\nf\n",
+                   "diccionario lleno")
+        salida = run_forth(f"create x {casi} allot\n"
+                           + ": y 1 2 3 4 5 6 7 8 9 ;\n" * 3 + "words\nbye\n")
+        self.assertIn("diccionario lleno", salida)
+        self.assertIn("adios", salida)
+
+    def test_no_se_puede_pisar_el_programa(self):
+        self.avisa("0 0 !\n", "memoria protegida")
+        self.avisa("7 1024 !\n", "memoria protegida")
+
+    def test_no_se_puede_pisar_la_pila_de_retorno(self):
+        self.avisa("7 hex 103000 decimal !\n", "memoria protegida")
+
+    def test_no_se_puede_pisar_una_definicion(self):
+        base = 0x00104000       # `: f` -> nombre (4) + cabecera (12) + cuerpo
+        for desplazamiento in (0, 4, 8, 12, 16, 20):
+            with self.subTest(desplazamiento=desplazamiento):
+                self.avisa(f": f 1 . ;\n0 {base + desplazamiento} !\n",
+                           "memoria protegida")
+
+    def test_los_datos_de_create_si_se_escriben(self):
+        salida = run_forth("create v 0 , 0 ,\n: f 1 ;\ncreate w 0 ,\n"
+                           "7 v ! 8 v 4 + ! 9 w !\nv @ . v 4 + @ . w @ .\n"
+                           "0 v 4 - !\nbye\n")
+        self.assertIn("\n7\n8\n9\n", salida)
+        self.assertIn("memoria protegida", salida)
+
+    def test_esc_corta_un_bucle(self):
+        self.avisa(": f begin again ;\nf\n\x1b", "interrumpido")
+        self.avisa(": f begin 0 until ;\nf\n\x1b", "interrumpido")
+        self.avisa(": f begin 1 while repeat ;\nf\n\x1b", "interrumpido")
+
+    def test_esc_en_el_prompt_se_ignora(self):
+        salida = run_forth("\x1b2 3 + .\nbye\n")
+        self.assertIn("\n5\n", salida)
+        self.assertNotIn("? ", salida)
 
 
 if __name__ == "__main__":
