@@ -1,0 +1,11 @@
+"""Gemelo de `sim_sd.py` para Codon: solo el tipo que nombra el núcleo.
+
+El motor compilado no simula la microSD: `--sd-image` es de los simuladores en
+CPython. Esto está para que `CPU.sd` tenga tipo.
+"""
+
+from .mmio_device import MmioDevice
+
+
+class SDCardDevice(MmioDevice):
+    pass

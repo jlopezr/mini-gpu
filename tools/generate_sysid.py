@@ -68,6 +68,7 @@ BIT_GPU = 10
 BIT_INPUT = 11
 BIT_DMA = 8
 BIT_AUDIO = 12
+BIT_SD = 13
 
 AVISO = ("GENERADO por tools/generate-sysid desde el RTL de esta carpeta. "
          "No editar.")
@@ -158,6 +159,8 @@ def devices_de(directorio: Path, capacidades: set[str]) -> int:
         bits |= 1 << BIT_DMA
     if "audio_device" in capacidades:
         bits |= 1 << BIT_AUDIO
+    if "sd_device" in capacidades:
+        bits |= 1 << BIT_SD
 
     arquitectura = backend_from_rtl(directorio)
     if arquitectura == "cpu":

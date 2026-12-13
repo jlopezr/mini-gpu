@@ -75,10 +75,11 @@ DEV_SERIAL = 1 << 4
 DEV_VIDEO = 1 << 5
 DEV_CPU = 1 << 9
 DEV_INPUT = 1 << 11
+DEV_SD = 1 << 13
 
 
 def declared_devices(*, serial: bool = False, video: bool = False,
-                     input: bool = False) -> int:
+                     input: bool = False, sd: bool = False) -> int:
     """El bitmap de DEVICES de una CPU simulada con esos dispositivos.
 
     Antes todos los simuladores contestaban 0, o sea «sin declarar», aunque
@@ -93,6 +94,8 @@ def declared_devices(*, serial: bool = False, video: bool = False,
         bits |= DEV_VIDEO
     if input:
         bits |= DEV_INPUT
+    if sd:
+        bits |= DEV_SD
     return bits
 
 

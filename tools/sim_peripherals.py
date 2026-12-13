@@ -26,12 +26,18 @@ def add_arguments(parser):
     group.add_argument("--console-font", default="cpc464",
                        help="fuente de --console-image: nombre en "
                             "30.fpga-cpu-console/fonts (pc, cpc464, tamzen) o ruta a un .hex")
+    group.add_argument("--sd-image", type=Path,
+                       help="habilita la microSD (45.fpga-cpu-sd) con este fichero como tarjeta")
+    group.add_argument("--sd-output", type=Path,
+                       help="guarda como queda la tarjeta al terminar; --sd-image no se modifica")
     group.add_argument("--serial", action="store_true", help="habilita el puerto serie MMIO")
     group.add_argument("--serial-tty", action="store_true",
                        help="habilita serie y lo conecta al terminal: la salida del programa va a "
                             "stdout y lo que se teclea entra por RX. Ctrl+C sale. No vale en mini-dbg")
     group.add_argument("--serial-input", type=Path, help="habilita serie y carga bytes de entrada")
     group.add_argument("--serial-output", type=Path, help="habilita serie y guarda los bytes de salida")
+    group.add_argument("--serial-fs", type=Path, metavar="CARPETA",
+                       help="habilita serie y sirve CARPETA como /pc (tools/remote_fs.py)")
     group.add_argument("--window", action="store_true",
                        help="abre una ventana con la pantalla (framebuffer, consola o ambos) y "
                             "conecta su teclado y ratón a INPUT; implica vídeo. F12 para el simulador")
@@ -91,14 +97,26 @@ def from_arguments(args):
             # programa ve, y además necesita HALT_TARGET.
             video.stop_after_swaps = args.halt_after_swaps
     serial = None
-    if (args.serial or args.serial_input or args.serial_output
+    fs_root = getattr(args, "serial_fs", None)
+    if (args.serial or args.serial_input or args.serial_output or fs_root
             or getattr(args, "serial_tty", False)):
-        serial = SerialDevice(stdin=args.serial_input.read_bytes() if args.serial_input else b"")
+        stdin = args.serial_input.read_bytes() if args.serial_input else b""
+        if fs_root:
+            from tools.remote_fs import RemoteFs
+            from tools.sim_fs_serial import FsSerialDevice
+            serial = FsSerialDevice(RemoteFs(fs_root), stdin=stdin)
+        else:
+            serial = SerialDevice(stdin=stdin)
         serial.attach_host()
         if getattr(args, "serial_tty", False):
             from tools.sim_host import SerialTty
             serial.attach_tty(SerialTty())
-    return {"video": video, "serial": serial, "input_device": input_from_arguments(args)}
+    result = {"video": video, "serial": serial, "input_device": input_from_arguments(args)}
+    # Solo si se pide: los simuladores de GPU no tienen microSD.
+    if getattr(args, "sd_image", None):
+        from tools.sim_sd import SDCardDevice
+        result["sd"] = SDCardDevice(args.sd_image.read_bytes())
+    return result
 
 
 def input_from_arguments(args):
@@ -192,6 +210,8 @@ def write_console_image(args, machine):
 
 
 def write_outputs(args, machine):
+    if getattr(args, "sd_output", None):
+        args.sd_output.write_bytes(bytes(machine.sd.image))
     if args.frame_output:
         args.frame_output.write_bytes(video_result(machine, True)["frame"])
     if getattr(args, "console_output", None):

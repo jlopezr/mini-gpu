@@ -189,7 +189,9 @@ def run_session(client, source, status=None, service=None, home: bool = True) ->
 
     `service`, si existe, corre una vez por vuelta después de despachar INPUT.
     Sirve para multiplexar otra operación del monitor (por ejemplo drenar la
-    UART de la CPU) sin abrir el puerto serie una segunda vez.
+    UART de la CPU, o los ficheros de `tools/remote_fs.py`) sin abrir el puerto
+    serie una segunda vez. Si devuelve verdadero hubo tráfico, y en la vuelta
+    siguiente no se espera a la ventana.
 
     Con `home`, y si la fuente dice dónde supone el ratón al empezar
     (`source.origin`), el puntero de la placa se lleva allí al conectar."""
@@ -200,8 +202,9 @@ def run_session(client, source, status=None, service=None, home: bool = True) ->
         adapter.home(*origin)
     try:
         running = True
+        busy = False
         while running:
-            for event in source.poll(0.01 if not adapter.pending else 0.0):
+            for event in source.poll(0.0 if adapter.pending or busy else 0.01):
                 if event.get("event") in ("interrupt", "closed"):
                     running = False
                     break
@@ -209,7 +212,7 @@ def run_session(client, source, status=None, service=None, home: bool = True) ->
             if running and not adapter.pump() and adapter.pending:
                 time.sleep(PROBE_PERIOD)
             if running and service is not None:
-                service()
+                busy = service()
             if status is not None:
                 status(adapter)
     except KeyboardInterrupt:

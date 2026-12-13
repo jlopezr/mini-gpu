@@ -40,6 +40,7 @@ SOURCES = {
     "tools/mmio_map.py": "tools/mmio_map.py",
     "tools/sim_devices.codon": "tools/sim_devices.codon",
     "tools/sim_profile.codon": "tools/sim_profile.codon",
+    "tools/sim_sd.codon": "tools/sim_sd.codon",
     "tools/sysid_device.py": "tools/sysid_device.py",
 }
 

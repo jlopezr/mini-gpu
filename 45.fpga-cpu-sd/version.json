@@ -1,0 +1,4 @@
+{
+  "alias": "sd",
+  "description": "La 42 con la microSD en modo SPI (bloque 0x80800000)"
+}

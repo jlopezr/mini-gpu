@@ -202,6 +202,12 @@
     "file": "audio_mmio.v"
   },
 
+  "_comment_sd_device": "El RTL TIENE el bloque SD (sd_spi.v, 0x8080_0000, EXPERIMENTAL). Es la que lee tools/generate_sysid.py para el bit SD (13) de DEVICES.",
+  "sd_device": {
+    "architecture": "cpu",
+    "file": "sd_spi.v"
+  },
+
   "_comment_rop": "Familia ROP de la CPU (opcode 0x37: ROPSET, ROPSUBMIT, ROPWAIT, ROPSTATUS; 1.isa/isa.md §7.5, contrato propuesto). La CPU solo la decodifica con el parametro ROP de cpu.v a uno, que pone top.v; sin el, 0x37 es un opcode invalido.",
   "rop": {
     "architecture": "cpu",

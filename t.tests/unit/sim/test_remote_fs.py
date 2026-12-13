@@ -1,0 +1,129 @@
+"""El servidor de /pc (tools/remote_fs.py): tramas, ficheros y que no se escape."""
+
+import struct
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools.remote_fs import MAGIC, RemoteFs, pump  # noqa: E402
+
+
+def frame(operation, payload=b""):
+    return MAGIC + struct.pack("<BH", ord(operation), len(payload)) + payload
+
+
+def replies(server):
+    found = []
+    while server.outbox:
+        status, length = struct.unpack("<BH", server.outbox[2:5])
+        found.append((status, bytes(server.outbox[5:5 + length])))
+        del server.outbox[:5 + length]
+    return found
+
+
+class RemoteFsTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.outside = Path(folder.name) / "secreto.txt"
+        self.outside.write_bytes(b"no")
+        self.root = Path(folder.name) / "pc"
+        self.root.mkdir()
+        (self.root / "hola.txt").write_bytes(b"hola PC\n")
+        self.server = RemoteFs(self.root)
+        self.addCleanup(self.server.close)
+
+    def ask(self, operation, payload=b""):
+        self.server.feed(frame(operation, payload))
+        return replies(self.server)[0]
+
+    def test_texto_y_tramas_partidas(self):
+        data = b"antes" + frame("H") + b"despues"
+        text = b"".join(self.server.feed(bytes([byte])) for byte in data)
+        self.assertEqual(b"antesdespues", text)
+        self.assertEqual([(0, b"FS1")], replies(self.server))
+
+    def test_un_1c_suelto_es_texto(self):
+        self.assertEqual(b"a", self.server.feed(b"a\x1c"))
+        self.assertEqual(b"\x1cb", self.server.feed(b"b"))
+
+    def test_leer_y_escribir(self):
+        status, answer = self.ask("O", b"rhola.txt")
+        self.assertEqual((0, 8), (status, struct.unpack("<BI", answer)[1]))
+        self.assertEqual((0, b"PC\n"),
+                         self.ask("R", struct.pack("<BIH", answer[0], 5, 100)))
+        status, answer = self.ask("O", b"wnuevo.bin")
+        self.assertEqual((0, struct.pack("<H", 3)),
+                         self.ask("W", struct.pack("<BI", answer[0], 0) + b"abc"))
+        self.assertEqual((0, b""), self.ask("C", answer[:1]))
+        self.assertEqual(b"abc", (self.root / "nuevo.bin").read_bytes())
+
+    def test_carpetas(self):
+        self.assertEqual((0, b""), self.ask("M", b"sub"))
+        self.assertEqual(1, self.ask("M", b"sub")[0])
+        status, handle = self.ask("D", b"")
+        names = []
+        while True:
+            entry = self.ask("N", handle)[1]
+            if not entry:
+                break
+            names.append((entry[0], entry[5:]))
+        self.assertEqual([(8, b"hola.txt"), (4, b"sub")], names)
+        self.assertEqual((0, b""), self.ask("C", handle))
+        self.assertEqual((0, b""), self.ask("V", b"hola.txt\0sub/adios.txt"))
+        self.assertEqual(1, self.ask("X", b"sub")[0])          # no esta vacia
+        self.assertEqual((0, b""), self.ask("X", b"sub/adios.txt"))
+        self.assertEqual((0, b""), self.ask("X", b"sub"))
+        self.assertEqual([], list(self.root.iterdir()))
+
+    def test_las_carpetas_tampoco_salen(self):
+        for operation, payload in (("D", b".."), ("M", b"../x"), ("X", b""),
+                                   ("X", b"../secreto.txt"),
+                                   ("V", b"hola.txt\0../x"),
+                                   ("V", b"../secreto.txt\0x")):
+            with self.subTest(operation=operation, payload=payload):
+                self.assertEqual(1, self.ask(operation, payload)[0])
+        self.assertEqual(b"no", self.outside.read_bytes())
+
+    def test_no_sale_de_la_carpeta(self):
+        for name in ("../secreto.txt", "..\\secreto.txt", str(self.outside),
+                     "a/../../secreto.txt", "."):
+            for mode in "rwa":
+                with self.subTest(name=name, mode=mode):
+                    self.assertEqual(1, self.ask("O", (mode + name).encode())[0])
+        self.assertEqual(b"no", self.outside.read_bytes())
+
+    def test_errores(self):
+        self.assertEqual(1, self.ask("O", b"rnoesta")[0])
+        self.assertEqual(1, self.ask("C", b"\x05")[0])
+        self.assertEqual(1, self.ask("Z")[0])
+
+    def test_pump_respeta_el_control_de_flujo(self):
+        class Board:
+            def __init__(self):
+                self.tx = bytearray(b"log" + frame("H"))
+                self.rx = bytearray()
+
+            def recv_bytes(self, maximum):
+                data = bytes(self.tx[:maximum])
+                del self.tx[:maximum]
+                return data
+
+            def send_bytes(self, data):
+                self.rx += data[:3]          # la cola solo admite 3 cada vez
+                return len(data[:3])
+
+        board, text = Board(), bytearray()
+        while pump(board, self.server, text.extend):
+            pass
+        self.assertEqual(b"log", bytes(text))
+        self.assertEqual(MAGIC + b"\x00\x03\x00FS1", bytes(board.rx))
+
+
+if __name__ == "__main__":
+    unittest.main()

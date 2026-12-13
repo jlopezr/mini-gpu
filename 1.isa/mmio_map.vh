@@ -44,6 +44,7 @@
 `define MMIO_DMA_BASE              32'h8050_0000
 `define MMIO_INPUT_BASE            32'h8060_0000
 `define MMIO_AUDIO_BASE            32'h8070_0000
+`define MMIO_SD_BASE               32'h8080_0000
 `define MMIO_CPU_BASE              32'h8100_0000
 `define MMIO_CPU_PERF_BASE         32'h8101_0000
 `define MMIO_CPU_DEBUG_BASE        32'h8102_0000
@@ -86,6 +87,7 @@
 `define MMIO_DEV_GPU_BIT           32'h0000_000A
 `define MMIO_DEV_INPUT_BIT         32'h0000_000B
 `define MMIO_DEV_AUDIO_BIT         32'h0000_000C
+`define MMIO_DEV_SD_BIT            32'h0000_000D
 
 // ==== SDRAM (mmio.md §7) =================================================
 
@@ -100,6 +102,14 @@
 `define MMIO_SERIAL_DATA_OFF       32'h0000_0000
 `define MMIO_SERIAL_STATUS_OFF     32'h0000_0004
 `define MMIO_SERIAL_PEEK_OFF       32'h0000_0008
+
+// ==== SD, microSD por SPI. EXPERIMENTAL, sin congelar ==================
+
+`define MMIO_SD_ID_OFF             32'h0000_0000
+`define MMIO_SD_CAPS_OFF           32'h0000_0004
+`define MMIO_SD_CTRL_OFF           32'h0000_0008
+`define MMIO_SD_STATUS_OFF         32'h0000_000C
+`define MMIO_SD_DATA_OFF           32'h0000_0010
 
 // ==== VIDEO (mmio.md §9) =================================================
 

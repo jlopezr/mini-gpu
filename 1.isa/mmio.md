@@ -97,7 +97,10 @@ nuevo ocupa una región libre; `0x80600000` es preferible a mover TIMER.
 8040_0000 - 8040_FFFF    INTERRUPT CONTROLLER
 8050_0000 - 8050_FFFF    DMA
 8060_0000 - 8060_FFFF    INPUT
-8061_0000 - 80FF_FFFF    RESERVED PERIPHERALS
+8061_0000 - 806F_FFFF    RESERVED PERIPHERALS
+8070_0000 - 8070_FFFF    AUDIO (experimental)
+8080_0000 - 8080_FFFF    SD (experimental, ver 45.fpga-cpu-sd/README.md)
+8081_0000 - 80FF_FFFF    RESERVED PERIPHERALS
 
 8100_0000 - 8100_FFFF    CPU CORE
 8101_0000 - 8101_FFFF    CPU PERFORMANCE
@@ -342,8 +345,10 @@ bit  8    DMA
 bit  9    CPU
 bit 10    GPU
 bit 11    INPUT
+bit 12    AUDIO
+bit 13    SD
 
-bits 31:12 reservados
+bits 31:14 reservados
 ```
 
 > Una asignación de bit, una vez hecha, **nunca cambia de significado ni se

@@ -241,6 +241,8 @@ int fprintf(FILE *stream, const char *fmt, ...) {
 
 int fflush(FILE *stream) { (void)stream; return 0; }
 
+/* Con MINI_STDIO_FS estas las pone vfs.c, sobre la microSD y el PC. */
+#ifndef MINI_STDIO_FS
 /* Deliberately not a filesystem: these make optional config/save paths fail
  * cleanly until persistent storage is designed for the board. */
 FILE *fopen(const char *path, const char *mode) { (void)path; (void)mode; return 0; }
@@ -253,13 +255,14 @@ int fseek(FILE *stream, long offset, int whence)
 { (void)stream; (void)offset; (void)whence; return -1; }
 long ftell(FILE *stream) { (void)stream; return -1; }
 int feof(FILE *stream) { (void)stream; return 1; }
+int remove(const char *path) { (void)path; return -1; }
+int rename(const char *oldpath, const char *newpath)
+{ (void)oldpath; (void)newpath; return -1; }
+#endif
 int fscanf(FILE *stream, const char *fmt, ...)
 { (void)stream; (void)fmt; return -1; }
 int sscanf(const char *text, const char *fmt, ...)
 { (void)text; (void)fmt; return 0; }
-int remove(const char *path) { (void)path; return -1; }
-int rename(const char *oldpath, const char *newpath)
-{ (void)oldpath; (void)newpath; return -1; }
 
 int console_printf(const char *fmt, ...) {
     int result;

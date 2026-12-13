@@ -1,0 +1,130 @@
+# CPU pipelined con microSD por SPI
+
+Prototipo 45: copia del [42](../42.fpga-cpu-hdmi-audio/) con un bloque nuevo
+para la microSD de la placa. Identificación de monitor `5.45`. El resto (CPU,
+SDRAM, ROP, vídeo y audio HDMI) es el del 42 y está documentado allí.
+
+## Estado
+
+- Fase 1: un byte SPI cada vez, por sondeo. Sin DMA.
+- RTL simulado con `sd_spi_tb.v`; driver y `fopen` probados en el simulador de CPU.
+  **Sin probar en la placa.**
+
+## Registros (`0x8080_0000`, EXPERIMENTAL)
+
+| Offset | Registro | R/W | Contenido |
+|---|---|---|---|
+| `+0x00` | `ID` | R | `"SDS1"` |
+| `+0x04` | `CAPS` | R | bit 0 SPI, bit 1 DMA (0), bit 2 SD nativo (0) |
+| `+0x08` | `CTRL` | R/W | bit 0 CS (1 = seleccionada); bits 5:4 modo (0); bits 15:8 `DIV` |
+| `+0x0C` | `STATUS` | R | bit 0 `BUSY`, bit 1 `DONE` |
+| `+0x10` | `DATA` | R/W | escribir envía un byte; leer da el último recibido |
+
+`f_sck = f_clk / (2*(DIV+1))`, con `f_clk` = 50 MHz: `DIV=62` da 397 kHz y
+`DIV=0`, 25 MHz. Tras el reset, `DIV=255` y CS alto.
+
+Dan error, sin efecto: escribir `CTRL` o `DATA` con `BUSY`, escribir un
+registro de solo lectura, poner un bit reservado, una máscara parcial y
+cualquier offset por encima de `+0x10`.
+
+Reservado: `+0x20` en adelante para el DMA y `+0x40` para el modo nativo.
+
+`SYSTEM.DEVICES` enciende el bit 13.
+
+## Pines
+
+| Puerto | SPI | Site |
+|---|---|---|
+| `sd_clk` | SCK | H2 |
+| `sd_cmd` | MOSI | J1 |
+| `sd_d[0]` | MISO | J3 |
+| `sd_d[3]` | CS | K2 |
+| `sd_d[1]`, `sd_d[2]` | sin usar | H1, K1 |
+| `wifi_en` | 0: ESP32 apagado | J5 |
+
+Los de la SD son iguales en `ulx3s_v20.lpf` y en los PCB v3.0.x y v3.1.7.
+
+`wifi_en` **no**: en v2.0 y v3.0.x es F1, y en la serie 3.1 es J5. El `.lpf`
+de esta carpeta es para la v3.1.8 (serigrafía), sacado del
+`ulx3s.kicad_pcb` v3.1.7 de [emard/ulx3s](https://github.com/emard/ulx3s). El
+FTDI de la placa dice `v3.0.8`: no sirve para saber la revisión.
+
+El jumper `J3` de la placa ("WIFI_OFF") desactiva el ESP32 por hardware.
+
+## Primera prueba en la placa
+
+Con el bitstream cargado, desde el PC y sin programa en la CPU:
+
+```powershell
+.\tools\sd-probe.ps1
+```
+
+Hace CMD0 y CMD8 ([`tools/sd_probe.py`](../tools/sd_probe.py)); no escribe en
+la tarjeta.
+
+## Banco
+
+```powershell
+iverilog -g2012 -o sd.vvp sd_spi_tb.v sd_spi.v mmio_mux.v mmio_decoder.v sysid.v
+vvp sd.vvp
+```
+
+## Software
+
+| Fichero | Qué es |
+|---|---|
+| [`sd.h`](../runtime/include/sd.h), [`sd.c`](../runtime/src/sd.c) | Driver: `sd_init`, `sd_read`, `sd_write`, por sectores |
+| [`runtime/fatfs/`](../runtime/fatfs/) | FatFs R0.15 de ChaN (ver `LICENSE.txt`), solo lectura, con nombres largos (página 437); `diskio.c` la une al driver |
+| [`vfs.c`](../runtime/src/vfs.c), [`vfs_sd.c`](../runtime/src/vfs_sd.c), [`vfs_pc.c`](../runtime/src/vfs_pc.c) | `fopen`, `fread`, `fwrite`, `fseek`, `ftell`, `feof`, `fclose`, las carpetas de [`dirent.h`](../runtime/include/dirent.h) y los montajes |
+| [`remote_fs.py`](../tools/remote_fs.py) | El lado PC de `/pc`; ahí está el formato de las tramas |
+
+## Ficheros
+
+| Ruta | Qué es |
+|---|---|
+| `/sd/...` | La microSD, solo lectura |
+| `/pc/...` | Una carpeta del PC: lectura, escritura, `opendir`, `mkdir`, `remove`, `rename` |
+| `/...` y relativas | `/pc` si el PC contesta al primer `fopen`; si no, `/sd` |
+
+`fs_mount("/", "/sd/doom")` ([`minifs.h`](../runtime/include/minifs.h)) cambia
+lo que cuelga de una ruta; gana el montaje de prefijo más largo.
+
+Un programa que abra ficheros compila además estas fuentes, con
+`-D MINI_STDIO_FS`:
+
+```powershell
+python tools\mini-cc 45.fpga-cpu-sd\programs\vfs_test.c runtime\src\vfs.c runtime\src\vfs_sd.c runtime\src\vfs_pc.c runtime\src\sd.c runtime\fatfs\diskio.c runtime\fatfs\ff.c runtime\fatfs\ffunicode.c runtime\src\stdio.c runtime\src\string.c -D MINI_STDIO_FS -o vfs_test.bin
+```
+
+En la placa, la carpeta la sirve el monitor, por el puerto serie de la CPU.
+`--run` arranca la CPU cuando ya se está escuchando:
+
+```powershell
+python 45.fpga-cpu-sd\monitor.py uart --fs carpeta --run    # terminal y ficheros
+python 45.fpga-cpu-sd\monitor.py input --fs carpeta --run   # teclado, ratón y ficheros
+```
+
+## Simulador
+
+`--sd-image FICHERO` pone una microSD simulada ([`tools/sim_sd.py`](../tools/sim_sd.py))
+en el simulador de CPU; `--sd-output` guarda cómo queda. La imagen no se
+modifica. Para crear una con ficheros:
+
+```powershell
+python tools\mk_fat_image.py card.img HOLA.TXT DATOS.BIN "Un nombre largo.text" --fat32
+python 2.cpu-sim-func\minicpu_sim.py fs_test.bin --sd-image card.img
+python 2.cpu-sim-func\minicpu_sim.py vfs_test.bin --sd-image card.img --serial-fs carpeta
+```
+
+[`programs/sd_test.c`](programs/sd_test.c) prueba el driver y
+**escribe en el sector 1**: en la placa, solo con una tarjeta sin nada que
+conservar. [`programs/fs_test.c`](programs/fs_test.c) solo lee y
+[`programs/vfs_test.c`](programs/vfs_test.c) escribe `SALIDA.BIN` en la carpeta del PC.
+
+## Pendiente
+
+- En la placa (2026-12-13) responden el monitor y `/pc`; **la SD no contesta a
+  CMD0** (`R1=0xff`), sin causa conocida todavia.
+- Fase 2: DMA a SDRAM, con `ROPWAIT.INV` para invalidar la D-cache.
+- Escritura en la SD y un volumen `/ram`, si hacen falta.
+- La SD solo está emulada en el simulador de CPU (no en `sim-sys`).

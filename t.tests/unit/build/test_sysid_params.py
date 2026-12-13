@@ -36,7 +36,7 @@ from tools.generate_sysid import (  # noqa: E402
 #: lo que se ve en el RTL. Si el generador cambia de regla, esto salta.
 #:
 #:   bit 0 SYSTEM · 1 FABRIC · 2 SDRAM · 3 EBR · 4 SERIAL · 5 VIDEO
-#:   bit 8 DMA · 9 CPU · 10 GPU · 11 INPUT
+#:   bit 8 DMA · 9 CPU · 10 GPU · 11 INPUT · 12 AUDIO · 13 SD
 ESPERADO = {
     #                    DEVICES  ISA   MEM_SIZE
     "6.fpga-cpu":        (0x0209, 0x3, 0x0000_8000),
@@ -64,6 +64,8 @@ ESPERADO = {
     "42.fpga-cpu-hdmi-audio": (0x1A37, 0x7, 0x0200_0000),
     # Como la 36 (CPU y GPU + INPUT) + AUDIO (bit 12).
     "44.fpga-cpu-gpu-pipelined-rop-audio": (0x1E37, 0x7, 0x0200_0000),
+    # Como la 42 + SD (bit 13).
+    "45.fpga-cpu-sd": (0x3A37, 0x7, 0x0200_0000),
 }
 
 DEFINE = re.compile(r"^`define\s+(SYSID_\w+)\s+32'h([0-9A-Fa-f_]+)\s*$",

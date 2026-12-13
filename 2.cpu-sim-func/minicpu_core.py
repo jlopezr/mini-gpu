@@ -14,6 +14,7 @@ from tools.codon_compat import load_le, load_u32, store_le, store_u32
 from tools.mmio_device import MmioDevice
 from tools.fp32 import fp32_binary, fp32_compare, fp32_to_int, int_to_fp32
 from tools.sim_devices import InputDevice, SerialDevice, VideoDevice
+from tools.sim_sd import SDCardDevice
 from rop import Rop
 
 # Qué sabe ejecutar ESTE modelo, no la placa que modela.
@@ -128,6 +129,7 @@ class CPU:
     video: VideoDevice | None
     serial: SerialDevice | None
     input: InputDevice | None
+    sd: SDCardDevice | None
     sysid: SysIdDevice
     rop: Rop
 
@@ -135,7 +137,8 @@ class CPU:
                  video: VideoDevice | None = None,
                  serial: SerialDevice | None = None,
                  sysid: SysIdDevice | None = None,
-                 input_device: InputDevice | None = None):
+                 input_device: InputDevice | None = None,
+                 sd: SDCardDevice | None = None):
         self.regs = [0] * 32
         self.pc = 0
         self.memory = bytearray(memory_size)
@@ -153,6 +156,8 @@ class CPU:
         # Teclado y ratón (§25). Igual que vídeo y serie: sin dispositivo,
         # 0x80600000 es memoria fuera de rango y da error.
         self.input = input_device
+        # La microSD (45.fpga-cpu-sd). Sin imagen, 0x80800000 no existe.
+        self.sd = sd
         # El bloque de identificacion. A diferencia de los otros dos, este se
         # construye SIEMPRE si no se pasa: es el unico dispositivo que toda
         # carpeta con juego de comandos tiene, asi que un programa que se
@@ -161,7 +166,8 @@ class CPU:
             folder=2, isa_profile=SIMULATOR_ISA_PROFILE,
             devices=declared_devices(serial=serial is not None,
                                      video=video is not None,
-                                     input=input_device is not None))
+                                     input=input_device is not None,
+                                     sd=sd is not None))
         self.rop = Rop()
 
     def _device(self, address: int) -> MmioDevice | None:
@@ -178,6 +184,8 @@ class CPU:
             return self.serial
         if self.input is not None and self.input.contains(address):
             return self.input
+        if self.sd is not None and self.sd.contains(address):
+            return self.sd
         if self.sysid is not None and self.sysid.contains(address):
             return self.sysid
         return None
