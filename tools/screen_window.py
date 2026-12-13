@@ -48,6 +48,10 @@ sys.path.insert(0, str(ROOT))
 
 POLL_MS = 10            # muestreo de modificadores y ratón
 REFRESH_MS = 30         # cuánto tarda en pintar lo último recibido
+# Tk/macOS expresa autorepeat como Release+Press. Un plazo real, en vez de
+# after_idle, deja que llegue el Press pareja pero nunca se estrella con los
+# temporizadores periódicos de repintado/sondeo.
+AUTOREPEAT_RELEASE_MS = 25
 
 
 def emit(event: dict) -> None:
@@ -158,6 +162,12 @@ def main() -> int:
     if args.input:
         keyboard = host_input.HostKeyboard(
             lambda pressed: emit({"event": "keys", "pressed": sorted(pressed)}))
+        # En macOS/Tk la repetición automática llega como Release+Press, no
+        # como varios Press. Retrasamos brevemente el Release: si llega su
+        # Press de repetición, lo cancela y la tecla nunca deja de estar
+        # pulsada para el adaptador.
+        pending_releases: dict[int, str] = {}
+        focus_was_inside = False
         # El ratón se supone al principio en el centro de la ventana.
         width = screen.SCREEN_SIZE[0] * args.scale
         height = screen.SCREEN_SIZE[1] * args.scale
@@ -181,28 +191,52 @@ def main() -> int:
                       f"fisica={host_input.physical_key(event.keycode)}",
                       file=sys.stderr, flush=True)
 
+        def defer_release(key: int, release) -> None:
+            """Ejecuta una liberación solo si no la anula el autorepeat."""
+            def commit() -> None:
+                pending_releases.pop(key, None)
+                release()
+            pending_releases[key] = root.after(AUTOREPEAT_RELEASE_MS, commit)
+
         def key_event(down: bool):
             def handler(event):
                 if event.keysym == "F12":
                     if down:
                         emit({"event": "interrupt"})
                     return "break"
+                key = host_input.physical_key(event.keycode)
+                pending = pending_releases.pop(key, None)
+                if pending is not None:
+                    if down:
+                        root.after_cancel(pending)
+                        return "break"       # Press que acompaña al autorepeat
+                    # Algunos Tk/Cocoa mandan varios Release para una misma
+                    # tecla. Conservar el primero: reprogramarlo en cada uno
+                    # puede impedir que el temporizador llegue a ejecutarse y
+                    # deja la tecla pulsada indefinidamente.
+                    pending_releases[key] = pending
+                    return "break"
+
                 if event.keycode in host_input.MODIFIER_VKS:
                     log_key(down, event, None)
                     if sys.platform == "win32":
-                        sync_modifiers()
+                        if down:
+                            sync_modifiers()
+                        else:
+                            defer_release(key, sync_modifiers)
                     else:
                         usage = host_input.usage_from_keysym(event.keysym)
                         if usage is not None:
-                            (keyboard.press(usage, event.time) if down
-                             else keyboard.release(usage))
+                            if down:
+                                keyboard.press(usage, event.time)
+                            else:
+                                defer_release(key, lambda usage=usage: keyboard.release(usage))
                     return "break"
                 usage = host_input.host_usage(event.keycode, event.state, event.keysym,
                                               scancode_of=scancode_of)
-                key = host_input.physical_key(event.keycode)
                 log_key(down, event, usage)
                 if not down:
-                    keyboard.release_key(key, usage)
+                    defer_release(key, lambda: keyboard.release_key(key, usage))
                 elif usage is not None:
                     keyboard.press_key(key, usage, event.time)
                 return "break"
@@ -215,12 +249,23 @@ def main() -> int:
                 emit({"event": "mouse", "buttons": report[0], "dx": report[1], "dy": report[2]})
 
         def poll() -> None:
+            nonlocal focus_was_inside
             if root.focus_displayof() is not None:
+                focus_was_inside = True
                 sync_modifiers()
+            elif focus_was_inside:
+                # En macOS hay cambios de aplicación que no generan FocusOut
+                # para el widget que tenía el foco. El sondeo es la red de
+                # seguridad: nunca dejar una tecla pulsada fuera de la ventana.
+                focus_was_inside = False
+                lost_focus()
             send_mouse()
             root.after(POLL_MS, poll)
 
         def lost_focus(_event=None) -> None:
+            for pending in pending_releases.values():
+                root.after_cancel(pending)
+            pending_releases.clear()
             keyboard.release_all()
             mouse.release_all()
             send_mouse()
@@ -228,6 +273,15 @@ def main() -> int:
         root.bind("<KeyPress>", key_event(True))
         root.bind("<KeyRelease>", key_event(False))
         root.bind("<FocusOut>", lost_focus)
+        view.bind("<FocusOut>", lost_focus, add="+")
+        # Cocoa distingue foco del widget y aplicación activa: al cambiar a
+        # otra aplicación puede conservar el primero. Este evento solo existe
+        # en Tk de macOS; se registra de forma opcional por compatibilidad.
+        if sys.platform == "darwin":
+            try:
+                root.bind("<Deactivate>", lost_focus, add="+")
+            except tk.TclError:
+                pass
         view.bind("<Enter>", lambda e: mouse.enter(e.x, e.y))
         view.bind("<Leave>", lambda e: mouse.leave(e.x, e.y))
         view.bind("<Motion>", lambda e: mouse.motion(e.x, e.y))
