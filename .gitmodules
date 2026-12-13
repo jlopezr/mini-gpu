@@ -13,3 +13,6 @@
 [submodule "w.doomgeneric"]
 	path = w.doomgeneric
 	url = https://github.com/jlopezr/doomgeneric.git
+[submodule "43.fixit"]
+	path = 43.fixit
+	url = git@github.com:jlopezr/fixit.git
