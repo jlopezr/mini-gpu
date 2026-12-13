@@ -35,19 +35,11 @@ module top (
   // segmentaba el pipeline; nextpnr lo cierra a ~61). La SDRAM sigue en
   // `clk_mem` a 100 MHz y el video en su propio reloj de pixel.
   //
-  // El divisor UART tiene que cumplir DOS condiciones a la vez:
-  //
-  //   1. Multiplo de 4. `uart.v` alimenta la recepcion con DIVISOR/4 porque
-  //      sobremuestrea 4 veces, y la division es entera.
-  //   2. Un baudio que el FTDI sepa generar exacto.
-  //
-  // Con 50 MHz, divisor 200 deja los mismos 250 kbaud de antes, exactos en el
-  // FTDI (3 MHz / 12): el monitor y las herramientas no cambian. (1 Mbaud
-  // pediria divisor 50 y romperia (1).)
+  // `uart.v` usa acumuladores fraccionales: TX emite BAUD y RX sobremuestrea
+  // 4*BAUD sin exigir divisores enteros. A 3 Mbaud desde 50 MHz reparte 16/17
+  // ciclos por bit en TX y 4/5 en RX; el FT231X lo soporta exactamente.
   localparam integer CLK_FREQ_HZ = 50_000_000;
-  localparam integer UART_CLOCKS_PER_BIT = 200;
-  localparam integer UART_MAX_BAUD = 250_000;
-  localparam integer UART_DIVISOR = UART_CLOCKS_PER_BIT;
+  localparam integer UART_BAUD_HZ = 3_000_000;
 
   wire clk, pll_locked;
   pll_cpu pll_i(.clkin(clk_25mhz), .clkout0(clk), .locked(pll_locked));
@@ -100,30 +92,33 @@ module top (
 
   wire [7:0] uart_rx_data, uart_tx_data;
   wire uart_rx_strobe, uart_tx_strobe, uart_tx_ready;
-  uart #(.DIVISOR(UART_DIVISOR)) uart_i(
+  uart #(.CLOCK_HZ(CLK_FREQ_HZ), .BAUD_HZ(UART_BAUD_HZ)) uart_i(
       .clk(clk), .reset(reset), .serial_rxd(ftdi_txd), .serial_txd(ftdi_rxd),
       .rxd(uart_rx_data), .rxd_strobe(uart_rx_strobe),
       .txd(uart_tx_data), .txd_strobe(uart_tx_strobe), .txd_ready(uart_tx_ready));
 
-  // Keep UART receive routing and the monitor's large command FSM on separate
-  // timing stages. The strobe is delayed with its byte, preserving semantics.
-  (* keep = "true" *) reg [7:0] monitor_rx_data;
-  (* keep = "true" *) reg monitor_rx_strobe;
-  always @(posedge clk) begin
-    if (reset) begin
-      monitor_rx_data <= 8'h00;
-      monitor_rx_strobe <= 1'b0;
-    end else begin
-      monitor_rx_data <= uart_rx_data;
-      monitor_rx_strobe <= uart_rx_strobe;
-    end
-  end
+  // La UART entrega un pulso por byte, pero el monitor puede esperar varios
+  // ciclos una respuesta SDRAM entre dos bytes de WRITE_BLOCK. Antes el pulso
+  // se perdia en esa espera y un paquete largo se desincronizaba. Esta FIFO
+  // desacopla ambos ritmos: el monitor saca exactamente un byte cuando declara
+  // `monitor_rx_ready`. Tiene 2 KiB, igual que el mayor WRITE_BLOCK que manda
+  // el cliente: incluso si SDRAM se detiene durante un paquete entero no se
+  // pierde ningun byte ni se desincroniza el protocolo visible desde el PC.
+  wire [7:0] monitor_rx_data;
+  wire monitor_rx_ready;
+  wire [11:0] monitor_rx_count;
+  wire monitor_rx_strobe = monitor_rx_ready && (monitor_rx_count != 0);
+  byte_fifo #(.DEPTH(2048), .ABITS(11)) monitor_uart_rx_fifo (
+      .clk(clk), .reset(reset),
+      .push(uart_rx_strobe), .push_data(uart_rx_data),
+      .pop(monitor_rx_strobe), .head(monitor_rx_data), .count(monitor_rx_count));
 
   wire [31:0] mem_address;
   wire [7:0] mem_write_data, mem_read_data, last_command;
   wire [31:0] mem_read_word;   // la misma lectura sin trocear, para READ_WORD
   wire [31:0] mem_write_word;  // la palabra entera, para WRITE_WORD
-  wire mem_write_enable, mem_write_word_enable;
+  wire [127:0] mem_write_line;
+  wire mem_write_enable, mem_write_word_enable, mem_write_line_enable;
   wire mem_read_enable, mem_ready, mem_error, monitor_busy;
   wire cpu_run_request, cpu_halt_request, cpu_step_request, cpu_reset_request;
   wire cpu_halted, cpu_error, cpu_instruction_retired;
@@ -169,17 +164,20 @@ module top (
   // El monitor ya no lleva ventanas MMIO: los comandos de bloque solo comprueban que un bloque
   // que empieza en RAM acabe en RAM (RAM_END) y que ninguno de la vuelta al espacio de 32 bits.
   // Que registro existe y cual no lo dice el decodificador MMIO, que contesta error a todo hueco.
-  monitor #(.VERSION_MAJOR(8'd5),.VERSION_MINOR(8'd45),
+  monitor #(.VERSION_MAJOR(8'd6),.VERSION_MINOR(8'd45),
       .HAS_SERIAL(1), .HAS_INPUT(1),
       .RAM_END(33'h0_0200_0000))
     monitor_i (
       .clk(clk), .reset(reset), .rx_data(monitor_rx_data),
       .rx_strobe(monitor_rx_strobe),
+      .rx_ready(monitor_rx_ready),
       .tx_data(uart_tx_data), .tx_strobe(uart_tx_strobe), .tx_ready(uart_tx_ready),
       .mem_address(mem_address), .mem_write_data(mem_write_data),
       .mem_write_enable(mem_write_enable),
       .mem_write_word(mem_write_word),
       .mem_write_word_enable(mem_write_word_enable),
+      .mem_write_line(mem_write_line),
+      .mem_write_line_enable(mem_write_line_enable),
       .mem_read_enable(mem_read_enable),
       .mem_read_data(mem_read_data), .mem_read_word(mem_read_word), .mem_ready(mem_ready), .mem_error(mem_error),
       .cpu_run_request(cpu_run_request), .cpu_halt_request(cpu_halt_request),
@@ -205,7 +203,9 @@ module top (
   reg [31:0] adapter_monitor_address;
   reg [7:0] adapter_monitor_write_data;
   reg [31:0] adapter_monitor_write_word;
-  reg adapter_monitor_write_enable, adapter_monitor_write_word_enable;
+  reg [127:0] adapter_monitor_write_line;
+  reg adapter_monitor_write_enable, adapter_monitor_write_word_enable,
+      adapter_monitor_write_line_enable;
   reg adapter_monitor_read_enable;
   wire [7:0] adapter_monitor_read_data;
   wire [31:0] adapter_monitor_read_word;   // la misma lectura sin trocear
@@ -218,8 +218,10 @@ module top (
       adapter_monitor_address <= 32'h0000_0000;
       adapter_monitor_write_data <= 8'h00;
       adapter_monitor_write_word <= 32'h0000_0000;
+      adapter_monitor_write_line <= 128'd0;
       adapter_monitor_write_enable <= 1'b0;
       adapter_monitor_write_word_enable <= 1'b0;
+      adapter_monitor_write_line_enable <= 1'b0;
       adapter_monitor_read_enable <= 1'b0;
       registered_mem_read_data <= 8'h00;
       registered_mem_read_word <= 32'h0000_0000;
@@ -229,8 +231,10 @@ module top (
       adapter_monitor_address <= mem_address;
       adapter_monitor_write_data <= mem_write_data;
       adapter_monitor_write_word <= mem_write_word;
+      adapter_monitor_write_line <= mem_write_line;
       adapter_monitor_write_enable <= mem_write_enable;
       adapter_monitor_write_word_enable <= mem_write_word_enable;
+      adapter_monitor_write_line_enable <= mem_write_line_enable;
       adapter_monitor_read_enable <= mem_read_enable;
       registered_mem_read_data <= adapter_monitor_read_data;
       registered_mem_read_word <= adapter_monitor_read_word;
@@ -510,6 +514,8 @@ module top (
       .mem_write_enable(adapter_monitor_write_enable),
       .mem_write_word(adapter_monitor_write_word),
       .mem_write_word_enable(adapter_monitor_write_word_enable),
+      .mem_write_line(adapter_monitor_write_line),
+      .mem_write_line_enable(adapter_monitor_write_line_enable),
       .mem_read_enable(adapter_monitor_read_enable),
       .mem_read_data(adapter_monitor_read_data),.mem_read_word(adapter_monitor_read_word),
       .mem_ready(adapter_monitor_ready), .mem_error(adapter_monitor_error),
@@ -664,7 +670,7 @@ module top (
       .read_cursor(audio_dma_read_cursor), .fifo_level({7'd0, audio_fifo_level}), .fifo_empty(audio_fifo_level == 0), .underruns(audio_underruns_pix), .sample_ticks(audio_sample_ticks_clk), .asp_packets(hdmi_asp_packets_clk), .asp_overruns(hdmi_asp_overruns_clk), .acr_n(hdmi_acr_n), .acr_cts(hdmi_acr_cts), .acr_header(hdmi_acr_header), .acr_sub_0(hdmi_acr_sub_0),
       .clear_underruns(audio_clear_underruns));
   audio_dma audio_dma_i(
-      .clk(clk), .reset(reset), .enabled(audio_enabled), .wb_dirty(wb_dirty),
+      .clk(clk), .reset(reset), .enabled(audio_enabled),
       .ring_base(audio_ring_base), .ring_log2_frames(audio_ring_log2_frames),
       .write_cursor(audio_write_cursor), .read_cursor(audio_dma_read_cursor),
       .req_valid(audio_req_valid), .req_ready(audio_req_ready), .req_write(audio_req_write),
@@ -1005,6 +1011,9 @@ module top (
   // en dma_engine.sv y en 1.isa/mmio.md §11: EXPERIMENTAL, interfaz sin
   // congelar.
   wire [31:0] mmio_perf_read_data;
+  // Declaradas aqui porque el decodificador las usa antes que sd_spi_i.
+  wire sd_select, sd_error;
+  wire [31:0] sd_read_data;
   mmio_decoder #(.FOLDER(`SYSID_FOLDER), .HAS_SERIAL(1), .HAS_INPUT(1),
       .HAS_DMA(0), .HAS_AUDIO(1), .HAS_SD(1),
       // Dieciocho contadores en CPU PERFORMANCE: los ocho de siempre, los
@@ -1016,7 +1025,7 @@ module top (
       .ISA_PROFILE(`SYSID_ISA_PROFILE),
       .DEVICES(`SYSID_DEVICES),
       .MEM_BASE(`SYSID_MEM_BASE), .MEM_SIZE(`SYSID_MEM_SIZE),
-      .MONITOR_VERSION(`SYSID_MONITOR_VERSION))   // 5.45, el mismo que monitor_i
+      .MONITOR_VERSION(`SYSID_MONITOR_VERSION))   // 6.45, el mismo que monitor_i
     mmio_decoder_i(
       .clk(clk),
       .select(mmio_select), .write(mmio_write), .write_mask(mmio_write_mask), .address(mmio_address),
@@ -1034,8 +1043,6 @@ module top (
       .read_data(mmio_read_data), .error(mmio_error));
 
   // Tarjeta microSD en 0x80800000 (sd_spi.v). EXPERIMENTAL.
-  wire sd_select, sd_error;
-  wire [31:0] sd_read_data;
   wire sd_mosi, sd_csn;
   sd_spi sd_spi_i(
       .clk(clk), .reset(reset), .select(sd_select), .write(mmio_write),

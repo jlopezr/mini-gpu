@@ -46,6 +46,8 @@ module monitor_mem_adapter_128 #(
     // siguen usando WRITE_BYTE y WRITE_BLOCK.
     input  wire [31:0] mem_write_word,
     input  wire        mem_write_word_enable,
+    input  wire [127:0] mem_write_line,
+    input  wire         mem_write_line_enable,
     input  wire        mem_read_enable,
     output reg  [7:0]  mem_read_data,
     // La MISMA lectura sin trocear, para READ_WORD del monitor. En MMIO es
@@ -95,8 +97,9 @@ module monitor_mem_adapter_128 #(
   localparam [31:0] ADDR_RANGE_MASK = ~(SDRAM_SIZE_BYTES - 32'd1);
   wire address_in_sdram = ((mem_address & ADDR_RANGE_MASK) == 32'd0);
 
-  wire strobe = mem_write_enable || mem_write_word_enable || mem_read_enable;
-  wire any_write = mem_write_enable || mem_write_word_enable;
+  wire strobe = mem_write_enable || mem_write_word_enable || mem_write_line_enable
+              || mem_read_enable;
+  wire any_write = mem_write_enable || mem_write_word_enable || mem_write_line_enable;
   // Los accesos de byte no exigen alineamiento; WRITE_WORD si, y eso ya lo
   // comprueba el monitor antes de emitir el pulso.
   wire is_mmio = mem_address[31];   // mmio.md v2 §21.4
@@ -130,6 +133,11 @@ module monitor_mem_adapter_128 #(
               // Peticion contradictoria: se rechaza, como antes.
               mem_ready <= 1'b1;
               mem_error <= 1'b1;
+            end else if (is_mmio && mem_write_line_enable) begin
+              // Las lineas son solo para SDRAM: no hay semantica sensata para
+              // escribir dieciseis bytes de registros MMIO en un pulso.
+              mem_ready <= 1'b1;
+              mem_error <= 1'b1;
             end else if (is_mmio) begin
               mmio_byte <= mem_address[1:0];
               mmio_req <= 1'b1;
@@ -155,11 +163,12 @@ module monitor_mem_adapter_128 #(
               // quince. Sin esto habria que leer la linea antes de escribir.
               // Con WRITE_WORD son cuatro carriles contiguos, y el alineamiento
               // que exige el monitor garantiza que no cruzan la linea de 16 B.
-              req_wdata <= mem_write_word_enable
-                         ? ({96'd0, mem_write_word} << {mem_address[3:0], 3'b000})
-                         : ({120'd0, mem_write_data} << {mem_address[3:0], 3'b000});
-              req_wmask <= mem_write_word_enable
-                         ? (16'h000F << mem_address[3:0])
+              req_wdata <= mem_write_line_enable ? mem_write_line
+                         : mem_write_word_enable
+                           ? ({96'd0, mem_write_word} << {mem_address[3:0], 3'b000})
+                           : ({120'd0, mem_write_data} << {mem_address[3:0], 3'b000});
+              req_wmask <= mem_write_line_enable ? 16'hFFFF
+                         : mem_write_word_enable ? (16'h000F << mem_address[3:0])
                          : (16'h0001 << mem_address[3:0]);
               // La peticion ya esta capturada; si el bufer de escrituras
               // todavia tiene algo, se espera a que lo vuelque antes de tocar

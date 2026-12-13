@@ -2,7 +2,7 @@
 
 /* Continuous PCM reader: SDRAM ring -> four 32-bit stereo frames -> FIFO. */
 module audio_dma(
-    input wire clk, input wire reset, input wire enabled, input wire wb_dirty,
+    input wire clk, input wire reset, input wire enabled,
     input wire [31:0] ring_base, input wire [4:0] ring_log2_frames,
     input wire [31:0] write_cursor, output reg [31:0] read_cursor,
     output wire req_valid, input wire req_ready, output wire req_write,
@@ -18,7 +18,11 @@ module audio_dma(
     wire [31:0] available = write_cursor - read_cursor;
     wire [31:0] ring_frames = (32'h1 << ring_log2_frames);
     wire [31:0] ring_mask = (32'h1 << ring_log2_frames) - 1'b1;
-    wire can_read = enabled && !wb_dirty && !request_pending && !have_word &&
+    // WRITE_CURSOR es una publicacion release: el adaptador CPU no deja pasar
+    // ese MMIO hasta confirmar los STORE PCM anteriores. Por ello el DMA puede
+    // consumir cualquier frame anterior al cursor aunque haya escrituras
+    // POSTERIORES (por ejemplo, del framebuffer) en el write-combiner.
+    wire can_read = enabled && !request_pending && !have_word &&
                     !fifo_full && (available >= 32'd4) && (available <= ring_frames);
     /* These are a conventional valid/ready interface: data and valid are
      * combinational from the held SDRAM word, and the state below advances on

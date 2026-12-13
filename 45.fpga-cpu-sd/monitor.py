@@ -11,8 +11,9 @@ from pathlib import Path
 import serial
 
 # Prueba a 25 MHz: divisor UART 100 para cumplir el sobremuestreo x4 y dar un
-# baudrate exacto en FTDI (3 MHz / 12). Ver el comentario de `top.v`.
-BAUDRATE = 250_000
+# Baudrate maximo del FT231X; el tick fraccional de `uart.v` lo obtiene desde
+# el reloj de 50 MHz sin redondear el divisor. Ver `top.v`.
+BAUDRATE = 3_000_000
 DEFAULT_TIMEOUT = 1.0
 MAX_ADDRESS = 0x01FF_FFFF
 # Espacio MMIO v2 (1.isa/mmio.md §2): bloques de 64 KiB, separados por
@@ -249,8 +250,10 @@ def interactive_input(client: MonitorClient, home: bool = True, server=None) -> 
     from tools import input_adapter
 
     ventana = input_adapter.WindowSource()
-    print("Teclado y raton del PC -> INPUT de la placa. F12 en la ventana para salir.")
+    print("Teclado y raton del PC -> INPUT de la placa; UART de CPU -> esta terminal. "
+          "F12 en la ventana para salir.")
     ultimo = [0.0]
+    ultimo_serial = [0.0]
 
     def estado(adaptador) -> None:
         ahora = time.monotonic()
@@ -264,13 +267,28 @@ def interactive_input(client: MonitorClient, home: bool = True, server=None) -> 
             f"eventos esperando: {len(adaptador.queue)}\n\n"
             "F12 para salir.")
 
+    def drenar_serial() -> None:
+        # RECV_BYTES también es un viaje al monitor (~16 ms con el FTDI), así
+        # que no se hace en cada vuelta vacía del capturador. Con 20 Hz basta
+        # para que printf no llene la cola de la CPU y mantiene las teclas
+        # claramente por delante de la salida de diagnóstico.
+        ahora = time.monotonic()
+        if ahora - ultimo_serial[0] < 0.05:
+            return
+        ultimo_serial[0] = ahora
+        datos = client.recv_bytes(255)
+        if datos:
+            sys.stdout.write(datos.decode("latin-1"))
+            sys.stdout.flush()
+
     try:
-        servicio = None
+        servicio = drenar_serial
         if server is not None:
+            # pump ya vacía la cola serie, y atiende las peticiones de /pc.
             from tools.remote_fs import pump
             servicio = lambda: pump(client, server, serial_text)
-        input_adapter.run_session(client, ventana, status=estado, home=home,
-                                  service=servicio)
+        input_adapter.run_session(client, ventana, status=estado,
+                                  service=servicio, home=home)
     except CommandRejected:
         raise MonitorError(
             "La placa rechazo INPUT_PRESENCE: este bitstream no tiene el bloque "
@@ -657,7 +675,12 @@ def main() -> int:
                 address = parse_address(args.arguments[0])
                 source = Path(args.arguments[1])
                 data = source.read_bytes()
-                client.write_memory(address, data)
+                # El protocolo 6 amplía solo WRITE_BLOCK. Con una placa 5.x
+                # (bitstream antiguo) conservar 256 B evita desincronizarla.
+                if client.get_version().major >= 6:
+                    client.MAX_WRITE_BLOCK_SIZE = protocolo.MAX_WRITE_BLOCK_SIZE
+                progress = protocolo.TransferProgress(len(data), stream=sys.stderr)
+                client.write_memory(address, data, progress)
                 print(f"Written {len(data)} byte(s) at address 0x{address:04x}")
             elif args.command == "read-block":
                 address = parse_address(args.arguments[0])

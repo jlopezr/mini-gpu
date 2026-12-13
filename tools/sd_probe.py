@@ -25,7 +25,7 @@ from tools.mmio_map import (  # noqa: E402
 )
 from tools.monitor_protocol import MonitorClient, MonitorError  # noqa: E402
 
-BAUDRATE = 250_000
+BAUDRATE = 3_000_000
 CPU_HZ = 50_000_000
 SD_ID = 0x5344_5331
 INIT_HZ = 400_000
