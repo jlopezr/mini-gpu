@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Prepara el entorno: dependencias de requirements.txt y, si hay `uv`, PyPy para el simulador.
+En Windows, además, reordena el PATH que monta apio (ver `oss_cad_first`).
 
 Se ejecuta con el Python del entorno virtual activo (es el que recibe los paquetes). PyPy es opcional: sin él
 el simulador va con CPython, de 4 a 10 veces más lento, y el Makefile lo detecta solo (`uv python find pypy`).
 """
+import importlib
+import importlib.util
+import re
 import shutil
 import subprocess
 import sys
@@ -23,9 +27,51 @@ def has_pypy(uv: str) -> bool:
     return done.returncode == 0
 
 
+def oss_cad_first(text: str) -> str:
+    """El `packages.jsonc` de apio con `oss-cad-suite` el primero de la lista.
+
+    apio mete en el PATH los `bin` de sus paquetes en el orden de ese fichero.
+    Con `openxc7` delante, yosys carga la `libstdc++` de openxc7 (y otras DLL del
+    mismo nombre) y se cae con `std::system_error` o se queda colgado. Devuelve
+    el texto igual si ya esta primero; ValueError si no reconoce el fichero.
+    """
+    heads = list(re.finditer(r'^[ \t]*// "([^"]+)" package[^\n]*\n', text, re.MULTILINE))
+    names = [head.group(1) for head in heads]
+    if "oss-cad-suite" not in names:
+        raise ValueError("no hay paquete oss-cad-suite")
+    index = names.index("oss-cad-suite")
+    if index == 0:
+        return text
+    if index == len(names) - 1:
+        raise ValueError("oss-cad-suite es el ultimo paquete; el formato ha cambiado")
+    start, end = heads[index].start(), heads[index + 1].start()
+    first = heads[0].start()
+    return text[:first] + text[start:end] + text[first:start] + text[end:]
+
+
+def fix_apio_path() -> None:
+    """Aplica `oss_cad_first` al apio recien instalado en este Python."""
+    importlib.invalidate_caches()
+    spec = importlib.util.find_spec("apio")
+    if spec is None or spec.origin is None:
+        return
+    packages = Path(spec.origin).parent / "resources" / "packages.jsonc"
+    try:
+        text = packages.read_text(encoding="utf-8")
+        fixed = oss_cad_first(text)
+        if fixed != text:
+            packages.write_text(fixed, encoding="utf-8")
+            print("apio: oss-cad-suite pasa a ir primero en el PATH.")
+    except (OSError, ValueError) as error:
+        print(f"aviso: no se pudo ajustar {packages}: {error}; si yosys falla con "
+              "std::system_error, es el orden del PATH.", file=sys.stderr)
+
+
 def main() -> int:
     if run(sys.executable, "-m", "pip", "install", "-r", str(ROOT / "requirements.txt")) != 0:
         return 1
+    if sys.platform == "win32":
+        fix_apio_path()
     uv = shutil.which("uv")
     if uv is None:
         print("aviso: sin `uv` no se instala PyPy; el simulador irá con CPython (más lento).", file=sys.stderr)
