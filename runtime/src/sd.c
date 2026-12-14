@@ -102,8 +102,10 @@ int sd_init(void) {
     if (r1 != 0x00u) return SD_UNSUPPORTED;      /* MMC: no responde a ACMD41 */
 
     if (version2) {
-        if (simple(58, 0, 0x01u, extra, 4) != 0x00u) return SD_ERROR;
-        high_capacity = (extra[0] & 0x40) != 0;
+        r1 = simple(58, 0, 0x01u, extra, 4);
+        if (r1 == 0x00u) high_capacity = (extra[0] & 0x40) != 0;
+        /* Hay tarjetas (una SanDisk SC32G) que dicen "comando ilegal". */
+        else if (!(r1 & 0x04u) || capacity_from_csd() != SD_OK) return SD_ERROR;
     }
     if (!high_capacity && simple(16, SD_SECTOR_SIZE, 0x01u, extra, 0) != 0x00u)
         return SD_ERROR;
@@ -117,20 +119,38 @@ static unsigned card_address(unsigned sector) {
     return high_capacity ? sector : sector * SD_SECTOR_SIZE;
 }
 
-static int read_sector(unsigned sector, unsigned char *out) {
+/* El bloque de datos que sigue a un R1 aceptado: marca, datos y CRC. */
+static int read_data(unsigned char *out, int count) {
     unsigned token = 0xFFu;
     unsigned waited;
     int i;
 
-    if (command(17, card_address(sector), 0x01u) != 0x00u) return SD_ERROR;
     for (waited = 0; waited < WAIT_TOKEN && token == 0xFFu; waited++)
         token = transfer(0xFFu);
     if (token == 0xFFu) return SD_TIMEOUT;
     if (token != 0xFEu) return SD_ERROR;
-    for (i = 0; i < SD_SECTOR_SIZE; i++) out[i] = (unsigned char)transfer(0xFFu);
+    for (i = 0; i < count; i++) out[i] = (unsigned char)transfer(0xFFu);
     transfer(0xFFu);            /* CRC, que en modo SPI no se comprueba */
     transfer(0xFFu);
     return SD_OK;
+}
+
+static int read_sector(unsigned sector, unsigned char *out) {
+    if (command(17, card_address(sector), 0x01u) != 0x00u) return SD_ERROR;
+    return read_data(out, SD_SECTOR_SIZE);
+}
+
+/* Para la tarjeta que rechaza CMD58: el CSD 2.0 solo lo tienen las SDHC y
+ * SDXC, que direccionan por sector. Deja high_capacity puesto. */
+static int capacity_from_csd(void) {
+    unsigned char csd[16];
+    int status = SD_ERROR;
+
+    select_card();
+    if (command(9, 0, 0x01u) == 0x00u) status = read_data(csd, sizeof csd);
+    release_card();
+    if (status == SD_OK) high_capacity = (csd[0] >> 6) == 1;
+    return status;
 }
 
 static int write_sector(unsigned sector, const unsigned char *in) {

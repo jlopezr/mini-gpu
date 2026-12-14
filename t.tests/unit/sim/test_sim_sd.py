@@ -55,6 +55,26 @@ class SimSdTest(unittest.TestCase):
             transfer(self.card, 0xFF)
         self.assertEqual([0xFF] * 3, cmd0(self.card))
 
+    def test_sin_ocr_rechaza_cmd58_y_da_el_csd(self):
+        card = SDCardDevice(bytes(4 * 512), ocr=False)
+
+        def command(index, argument, crc, count):
+            card.write(CTRL, SLOW | 1)
+            for byte in (0x40 | index, *argument.to_bytes(4, "big"), crc):
+                transfer(card, byte)
+            replies = [transfer(card, 0xFF) for _ in range(count)]
+            card.write(CTRL, SLOW)
+            return replies
+
+        power_up(card)
+        cmd0(card)
+        for _ in range(3):
+            command(55, 0, 1, 3)
+            command(41, 0x40000000, 1, 3)
+        self.assertEqual(0x04, command(58, 0, 1, 3)[1])
+        reply = command(9, 0, 1, 22)
+        self.assertEqual([0x00, 0xFF, 0xFE, 0x40], reply[1:5])      # CSD 2.0
+
     def test_registros(self):
         self.assertEqual(0x53445331, self.card.read(ID))
         self.assertEqual(255 << 8, self.card.read(CTRL))

@@ -24,8 +24,10 @@ class SDCardDevice(MmioDevice):
     image: bytearray
     dirty: bool
 
-    def __init__(self, image: bytes):
+    def __init__(self, image: bytes, ocr: bool = True):
+        """Con `ocr` a False rechaza CMD58, como alguna tarjeta real."""
         super().__init__(MMIO_SD_BASE, MMIO_BLOCK_SIZE)
+        self.ocr = ocr
         if len(image) == 0 or len(image) % SECTOR:
             raise ValueError("la imagen SD debe ser un multiplo de 512 bytes")
         self.image = bytearray(image)
@@ -149,8 +151,15 @@ class SDCardDevice(MmioDevice):
             if self._acmd41_polls >= 3 and argument & 0x40000000:
                 self._ready = True
             self._reply = [0xFF, 0 if self._ready else 1]
-        elif index == 58:
+        elif index == 58 and self.ocr:
             self._reply = [0xFF, idle, 0xC0, 0xFF, 0x80, 0x00]     # CCS = 1
+        elif index == 9 and self._ready:
+            # CSD 2.0; el tamano va en unidades de 1024 sectores.
+            size = max(sectors // 1024 - 1, 0)
+            csd = [0x40, 0x0E, 0x00, 0x32, 0x5B, 0x59, 0x00,
+                   size >> 16, (size >> 8) & 0xFF, size & 0xFF,
+                   0x7F, 0x80, 0x0A, 0x40, 0x00, 0x01]
+            self._reply = [0xFF, 0x00, 0xFF, 0xFE] + csd + [0, 0]
         elif index in (17, 24) and self._ready:
             if argument >= sectors:
                 self._reply = [0xFF, 0x40]                         # parametro

@@ -12,7 +12,7 @@ puerto serie de la CPU.
 
 - Fase 1: un byte SPI cada vez, por sondeo. Sin DMA.
 - RTL simulado con `sd_spi_tb.v`; driver y `fopen` probados en el simulador de CPU.
-  En la placa la SD aún no responde; `/pc` funciona.
+  En la placa funcionan la SD (lectura) y `/pc`.
 
 ## Registros (`0x8080_0000`, EXPERIMENTAL)
 
@@ -43,7 +43,7 @@ Reservado: `+0x20` en adelante para el DMA y `+0x40` para el modo nativo.
 | `sd_cmd` | MOSI | J1 |
 | `sd_d[0]` | MISO | J3 |
 | `sd_d[3]` | CS | K2 |
-| `sd_d[1]`, `sd_d[2]` | sin usar | H1, K1 |
+| `sd_d[1]`, `sd_d[2]` | sin usar, sin asignar en `top.v` | H1, K1 |
 | `wifi_en` | 0: ESP32 apagado | J5 |
 
 Los de la SD son iguales en `ulx3s_v20.lpf` y en los PCB v3.0.x y v3.1.7.
@@ -54,6 +54,10 @@ de esta carpeta es para la v3.1.8 (serigrafía), sacado del
 FTDI de la placa dice `v3.0.8`: no sirve para saber la revisión.
 
 El jumper `J3` de la placa ("WIFI_OFF") desactiva el ESP32 por hardware.
+
+Ojo con los `inout` en Yosys: `assign sd_d[2:0] = 3'bzzz;` deja esos bits como
+constante también al leerlos, y MISO no llegaba a leerse del pin. El banco de
+simulación no lo ve; se vio en la netlist.
 
 ## Primera prueba en la placa
 
@@ -150,17 +154,22 @@ fábrica son 16 ms y domina todo).
 Cargar un programa: 286 KB/s. Las escrituras van a menos porque `READ_BLOCK`
 devuelve como mucho 256 bytes por comando.
 
+SD (2026-12-14): `sd_read` lee a unos 400 KB/s (256 KiB en 651 ms, `DIV=1`,
+12,5 MHz). La tarjeta probada (SanDisk SC32G) rechaza `CMD58`; en ese caso
+`sd.c` saca el tipo de direccionamiento del `CSD`.
+
 ## Síntesis
 
-- **apio no cierra timing**: CLK se queda en 48,55 MHz de 50 con la semilla 1, y
-  las semillas 9 a 20 salen peor. El bitstream funciona en la placa, sin margen.
+- **apio no cierra timing**: CLK se queda en 49,56 MHz de 50 con la semilla 1. El
+  bitstream funciona en la placa, sin margen.
 - **El bitstream de Diamond no sirve**, aunque cierra timing: la FIFO de entrada
   de `SERIAL` devuelve bytes antiguos (la cuenta es correcta). Sin causa
   conocida.
 
 ## Pendiente
 
-- La SD **no contesta a CMD0** (`R1=0xff`), sin causa conocida todavía.
+- `fopen` sobre ficheros de la SD sin probar en la placa: hace falta una tarjeta
+  con los ficheros de `fs_test.c`.
 - Fase 2: DMA a SDRAM, con `ROPWAIT.INV` para invalidar la D-cache.
 - Escritura en la SD y un volumen `/ram`, si hacen falta.
 - La SD solo está emulada en el simulador de CPU (no en `sim-sys`).

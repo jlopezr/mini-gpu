@@ -1052,7 +1052,8 @@ module top (
       .sd_sck(sd_clk), .sd_mosi(sd_mosi), .sd_csn(sd_csn), .sd_miso(sd_d[0]));
   assign sd_cmd = sd_mosi;
   assign sd_d[3] = sd_csn;
-  assign sd_d[2:0] = 3'bzzz;
+  // sd_d[2:0] no se asignan a proposito: con `assign ... = 3'bzzz` Yosys los
+  // deja como constante y MISO (sd_d[0]) no llega a leerse del pin.
 
   // Contadores de rendimiento en 0x81010000 (CPU PERFORMANCE, mmio.md §13.2).
   // `restart` es `cpu_run_request`: cada `run` empieza una medida nueva, que
