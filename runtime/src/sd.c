@@ -104,7 +104,8 @@ int sd_init(void) {
     if (version2) {
         r1 = simple(58, 0, 0x01u, extra, 4);
         if (r1 == 0x00u) high_capacity = (extra[0] & 0x40) != 0;
-        /* Hay tarjetas (una SanDisk SC32G) que dicen "comando ilegal". */
+        /* "Comando ilegal": una SanDisk lo contesto hasta que se le quito
+         * la alimentacion. */
         else if (!(r1 & 0x04u) || capacity_from_csd() != SD_OK) return SD_ERROR;
     }
     if (!high_capacity && simple(16, SD_SECTOR_SIZE, 0x01u, extra, 0) != 0x00u)

@@ -155,8 +155,9 @@ Cargar un programa: 286 KB/s. Las escrituras van a menos porque `READ_BLOCK`
 devuelve como mucho 256 bytes por comando.
 
 SD (2026-12-14): `sd_read` lee a unos 400 KB/s (256 KiB en 651 ms, `DIV=1`,
-12,5 MHz). La tarjeta probada (SanDisk SC32G) rechaza `CMD58`; en ese caso
-`sd.c` saca el tipo de direccionamiento del `CSD`.
+12,5 MHz). Una SanDisk SC32G rechazó `CMD58` hasta que se sacó de la ranura
+(se quedó sin alimentación); la causa no está comprobada. Si pasa, `sd.c` saca
+el tipo de direccionamiento del `CSD`.
 
 ## Síntesis
 

@@ -13,14 +13,12 @@
  * (simulador, otro bitstream), todo va por el puerto como antes. Mandar la
  * peticion, que es MMIO, ya deja en SDRAM lo que la CPU hubiera escrito.
  */
+#include <console.h>
 #include <dirent.h>
 #include <mmio.h>
 #include <string.h>
 #include <minifs.h>
 #include "vfs.h"
-
-int serial_putc(int c);                 /* stdio.c */
-void vfs_dcache_invalidate(void);       /* vfs_dcache.inc */
 
 #define MAGIC0          0x1Cu
 #define MAGIC1          0x46u

@@ -29,4 +29,7 @@ struct FsVolume {
 extern struct FsVolume vfs_sd;
 extern struct FsVolume vfs_pc;
 
+/* En ensamblador (vfs_dcache.inc): ROPWAIT INV. */
+void vfs_dcache_invalidate(void);
+
 #endif
