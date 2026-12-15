@@ -1,0 +1,2 @@
+# La tarjeta de prueba y las pantallas esperadas se comparan byte a byte: sin conversion de saltos de linea.
+test/** -text

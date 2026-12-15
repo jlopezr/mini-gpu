@@ -1,0 +1,15 @@
+# Entra en DOCS (primera fila de la raiz), baja a Zeta.txt y vuelve con Backspace:
+# la raiz con DOCS seleccionada. Despues, Tab y GAMES -> DOOM en el panel derecho.
+# Un "frame" del simulador es una instruccion; el simulador va a ~200 K instr/s, asi
+# que las esperas son cortas: un listado y su repintado cuestan del orden de 1 M.
+@0 keyboard connect
+@8000000 key press ENTER
++4000000 key press DOWN
++2000000 key press DOWN
++2000000 key press DOWN
++2000000 key press BACKSPACE
++4000000 key press TAB
++2000000 key press DOWN
++2000000 key press ENTER
++4000000 key press DOWN
++2000000 key press ENTER

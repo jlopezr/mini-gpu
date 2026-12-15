@@ -1,0 +1,69 @@
+# mini-shell para Windows (consola VT). Desde un entorno de MSVC:
+#
+#   nmake /f Makefile.msvc          compila mini-shell.exe
+#   nmake /f Makefile.msvc test     corre los guiones sobre test\sd y compara
+#   nmake /f Makefile.msvc clean
+#
+# La "tarjeta" es una carpeta del PC: MS_SD_ROOT (por defecto, .\sd).
+# Lo de v.tui se compila desde sus fuentes, sin copiarlo aqui.
+CC = cl
+OBJDIR = _build\obj
+TUI = ..\v.tui
+CFLAGS = /nologo /Fo$(OBJDIR)\ /TC /W4 /D_CRT_SECURE_NO_WARNINGS /I$(TUI)
+TARGET = mini-shell.exe
+
+TUI_SRC = $(TUI)\tui.c $(TUI)\tui_window.c $(TUI)\tui_button.c $(TUI)\tui_label.c \
+	$(TUI)\tui_panel.c $(TUI)\tui_edit.c $(TUI)\tui_listbox.c $(TUI)\tui_menu.c \
+	$(TUI)\tui_statusbar.c $(TUI)\tui_checkbox.c $(TUI)\tui_radiobutton.c \
+	$(TUI)\tui_combobox.c $(TUI)\tui_scrollbar.c $(TUI)\tui_textmodel.c \
+	$(TUI)\tui_editor.c
+
+BACKEND_SRC = $(TUI)\console_vt_win32.c $(TUI)\console_dirty.c
+APP_SRC = ms_main.c ms_fs_win32.c
+
+all: $(TARGET)
+
+$(TARGET): $(APP_SRC) $(TUI_SRC) $(BACKEND_SRC) ms_fs.h \
+	$(TUI)\tui.h $(TUI)\tui_internal.h $(TUI)\console.h
+	@if not exist $(OBJDIR) mkdir $(OBJDIR)
+	$(CC) $(CFLAGS) /Fe$@ $(APP_SRC) $(TUI_SRC) $(BACKEND_SRC)
+
+# Sin terminal: test\console_script.c lleva las teclas escritas (MS_SCENARIO=1..4)
+# y al acabarse imprime la pantalla. test\expected_N.txt es lo que tiene que salir.
+SCRIPT_EXE = _build\ms_script.exe
+$(SCRIPT_EXE): $(APP_SRC) $(TUI_SRC) $(TUI)\console_dirty.c test\console_script.c ms_fs.h
+	@if not exist $(OBJDIR) mkdir $(OBJDIR)
+	$(CC) $(CFLAGS) /Fe$@ $(APP_SRC) $(TUI_SRC) test\console_script.c
+
+test: $(SCRIPT_EXE)
+	@powershell -NoProfile -ExecutionPolicy Bypass -File test\run_scenarios.ps1 $(SCRIPT_EXE)
+
+# --- MiniCPU (prototipo 45, con la microSD). Entorno de MSVC de 32 bits (vcvars32.bat).
+# El .bin lleva el unity (TUI + app) y, aparte, el runtime que lee la tarjeta.
+#
+#   nmake /f Makefile.msvc mini       compila y ensambla a _build\ms_mini.bin
+#   nmake /f Makefile.msvc mini-run   la sube a la placa y la arranca
+#
+# El teclado de la placa es el de INPUT (monitor.py input): la UART no tiene F5.
+TOOLS = ..\tools
+RT = ..\runtime
+PS = powershell -NoProfile -ExecutionPolicy Bypass -File
+MINI_BIN = _build\ms_mini.bin
+# vfs_pc.c va el ultimo: llama a vfs_dcache_invalidate (el .inc va detras de todo el
+# codigo) con un JAL de +-32 K palabras, y con la TUI delante ya no llega desde lejos.
+RUNTIME_SRC = $(RT)\src\vfs.c $(RT)\src\vfs_sd.c $(RT)\src\sd.c $(RT)\fatfs\diskio.c \
+	$(RT)\fatfs\ff.c $(RT)\fatfs\ffunicode.c $(RT)\src\stdio.c $(RT)\src\string.c \
+	$(RT)\src\vfs_pc.c $(RT)\src\vfs_dcache.inc
+
+$(MINI_BIN): ms_unity_mini.c ms_main.c ms_fs_mini.c ms_fs.h $(TUI_SRC) $(TUI)\console_mini.c
+	@if not exist _build mkdir _build
+	$(PS) $(TOOLS)\mini-cc.ps1 ms_unity_mini.c $(RUNTIME_SRC) -D MINI_STDIO_FS -o $(MINI_BIN)
+
+mini: $(MINI_BIN)
+
+mini-run: $(MINI_BIN)
+	$(PS) $(TOOLS)\run-board.ps1 --prototype 45 --program $(MINI_BIN)
+
+clean:
+	-del /q $(TARGET) $(OBJDIR)\*.obj $(SCRIPT_EXE) 2>NUL
+	-del /q $(MINI_BIN) 2>NUL
