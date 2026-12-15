@@ -35,6 +35,9 @@ int ms_list_dir(const char *path, MsEntry *out, int max, int *skipped);
  */
 int ms_pc_present(int rescan);
 
+/* A clock in milliseconds, only for measuring intervals (it wraps; subtract, do not compare). */
+unsigned long ms_clock_ms(void);
+
 /*
  * Reads the file `path` into buf, up to `max` bytes; a longer file is cut (the caller
  * knows its size from the listing). Returns how many bytes it read, or -1 if the file

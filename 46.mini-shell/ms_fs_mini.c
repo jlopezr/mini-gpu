@@ -7,6 +7,12 @@
 #include <minifs.h>
 #include "ms_fs.h"
 
+/* VIDEO_FRAMES counts frames at 60 per second. */
+unsigned long ms_clock_ms(void)
+{
+    return (*(volatile unsigned *)0x80200014u) * 50ul / 3ul;
+}
+
 int ms_pc_present(int rescan)
 {
     return rescan ? fs_host_rescan() : fs_host_present();

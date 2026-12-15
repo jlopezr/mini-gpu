@@ -16,6 +16,7 @@
 #include "../v.tui/console.h"
 #include "ms_fs.h"
 #include "ms_exec.h"
+#include "ms_builtin_icons.h"
 #include "ms_icon.h"
 
 #define MAX_ENTRIES 256
@@ -50,6 +51,8 @@
 #define CMD_ABOUT   105
 #define CMD_ABOUT_OK 106
 #define CMD_VIEW    107
+#define CMD_HIDDEN  108
+#define PC_PROBE_MS 4000ul   /* how often the root looks again for a PC */
 
 /* Norton-style: light cyan on blue, and the cursor black on cyan. */
 #define PANEL_ATTR   TUI_ATTR(TUI_LIGHTCYAN, TUI_BLUE)
@@ -252,6 +255,10 @@ static void title_update(Panel *p)
     tui_invalidate(&p->window.control);
 }
 
+/* Names that start with a dot are hidden unless View > Show hidden is on (the card of a
+ * Mac has .fseventsd and .Spotlight-V100 on it). ".." is not a name of the list. */
+static int show_hidden;
+
 static int at_root(const Panel *p)
 {
     return p->path[0] == '/' && p->path[1] == '\0';
@@ -300,6 +307,18 @@ static void panel_load(Panel *p, const char *select_name)
         n = root_entries(p);
     else
         n = ms_list_dir(p->path, p->entries, MAX_ENTRIES, &p->skipped);
+    if (n > 0 && !show_hidden) {
+        int kept = 0;
+
+        for (i = 0; i < n; ++i) {
+            if (p->entries[i].name[0] == '.')
+                continue;
+            if (kept != i)
+                p->entries[kept] = p->entries[i];
+            ++kept;
+        }
+        n = kept;
+    }
     p->failed = n < 0;
     p->count = n < 0 ? 0 : n;
     if (p->failed)
@@ -707,6 +726,66 @@ static void pv_welcome(Preview *pv)
  * Fills the cells for `e` (an entry of the left panel at `path`; 0 for the ".." row or
  * when nothing is selected). `failed`: the folder could not be read.
  */
+/*
+ * The icon of a folder is the file .directory.ico inside it (hidden, since its name starts
+ * with a dot), if it is there and is a 32x32, 16-color icon. /sd and /pc are mount points, not
+ * folders of a volume: the shell has an icon for each of them for when they bring none.
+ */
+static int folder_icon(const char *path, unsigned char *buffer)
+{
+    char icon_path[FULL_CAP];
+    int n;
+
+    icon_path[0] = '\0';
+    append(icon_path, FULL_CAP, path);
+    append(icon_path, FULL_CAP, path[1] == '\0' ? ".directory.ico" : "/.directory.ico");
+    n = ms_read_file(icon_path, buffer, ICO_BUFFER);
+    if (n >= 0 && ms_ico_valid(buffer, n))
+        return 1;
+    if (strcmp(path, "/sd") == 0) {
+        memcpy(buffer, icon_sdcard, MS_ICO_BYTES);
+        return 1;
+    }
+    if (strcmp(path, "/pc") == 0) {
+        memcpy(buffer, icon_pc, MS_ICO_BYTES);
+        return 1;
+    }
+    return 0;
+}
+
+/*
+ * The icon of a program NAME.APP is the hidden file .NAME.ICO next to it.
+ */
+static int program_icon(const char *path, unsigned char *buffer)
+{
+    char icon_path[FULL_CAP];
+    int slash, dot, n;
+
+    slash = (int)strlen(path);
+    while (slash > 0 && path[slash - 1] != '/')
+        --slash;
+    dot = (int)strlen(path);
+    while (dot > slash && path[dot - 1] != '.')
+        --dot;
+    if (dot <= slash + 1)
+        return 0;
+    icon_path[0] = '\0';
+    n = slash;                                   /* the folder, with its last slash */
+    if (n >= FULL_CAP - 1)
+        return 0;
+    memcpy(icon_path, path, (size_t)n);
+    icon_path[n] = '\0';
+    append(icon_path, FULL_CAP, ".");
+    n = (int)strlen(icon_path);
+    if (n + (dot - 1 - slash) + 5 >= FULL_CAP)
+        return 0;
+    memcpy(icon_path + n, path + slash, (size_t)(dot - 1 - slash));
+    icon_path[n + dot - 1 - slash] = '\0';
+    append(icon_path, FULL_CAP, ".ICO");
+    n = ms_read_file(icon_path, buffer, ICO_BUFFER);
+    return n >= 0 && ms_ico_valid(buffer, n);
+}
+
 static void preview_render(Preview *pv, const MsEntry *e, int is_up, int failed,
                            const char *path)
 {
@@ -733,6 +812,7 @@ static void preview_render(Preview *pv, const MsEntry *e, int is_up, int failed,
     icon = 0;
     if (e->is_dir) {
         kind = "Folder";
+        icon = folder_icon(path, pv->file);
     } else if (has_extension(e->name, ".ICO")) {
         n = ms_read_file(path, pv->file, ICO_BUFFER);
         if (n >= 0 && ms_ico_valid(pv->file, n)) {
@@ -743,6 +823,7 @@ static void preview_render(Preview *pv, const MsEntry *e, int is_up, int failed,
         }
     } else if (has_extension(e->name, ".APP")) {
         kind = "Program";
+        icon = program_icon(path, pv->file);
     } else {
         kind = "File";
     }
@@ -932,22 +1013,13 @@ static void cmd_up(void *context, int command)
     panel_up(active_panel((App *)context));
 }
 
-static void cmd_reload(void *context, int command)
+/* Reads the panel again keeping the same row selected, if it is still there. */
+static void panel_reload(Panel *p)
 {
-    Panel *p;
     const MsEntry *e;
     char keep[MS_NAME_MAX];
     int v;
 
-    (void)command;
-    p = active_panel((App *)context);
-    ((App *)context)->preview.valid = 0;   /* the file may have changed */
-
-    /* At the root, ask again whether a PC is there: it may have arrived since. */
-    if (at_root(p))
-        ms_pc_present(1);
-
-    /* Keep the same row selected, if it is still there. */
     keep[0] = '\0';
     v = tui_listbox_get_selected(&p->list);
     if (v >= 0) {
@@ -956,6 +1028,20 @@ static void cmd_reload(void *context, int command)
             append(keep, MS_NAME_MAX, e->name);
     }
     panel_load(p, keep[0] != '\0' ? keep : 0);
+}
+
+static void cmd_reload(void *context, int command)
+{
+    Panel *p;
+
+    (void)command;
+    p = active_panel((App *)context);
+    ((App *)context)->preview.valid = 0;   /* the file may have changed */
+
+    /* At the root, ask again whether a PC is there: it may have arrived since. */
+    if (at_root(p))
+        ms_pc_present(1);
+    panel_reload(p);
 }
 
 static void cmd_quit(void *context, int command)
@@ -969,6 +1055,8 @@ static void cmd_quit(void *context, int command)
  * the left one is, so that F3 is also a way to copy the place; going back, the focus
  * goes to the left list (the preview has none).
  */
+static void view_labels_update(const App *app);
+
 static void set_preview(App *app, int on)
 {
     if (on == app->preview_on)
@@ -986,6 +1074,7 @@ static void set_preview(App *app, int on)
         tui_add(&app->screen.control, &app->right.window.control);
     }
     app->preview_on = on;
+    view_labels_update(app);
 }
 
 static void cmd_view(void *context, int command)
@@ -994,6 +1083,20 @@ static void cmd_view(void *context, int command)
 
     (void)command;
     set_preview(app, !app->preview_on);
+}
+
+/* View > Show hidden: the dot names appear or disappear in both lists. */
+static void cmd_hidden(void *context, int command)
+{
+    App *app = (App *)context;
+
+    (void)command;
+    show_hidden = !show_hidden;
+    view_labels_update(app);
+    app->preview.valid = 0;
+    panel_reload(&app->left);
+    if (!app->preview_on)
+        panel_reload(&app->right);
 }
 
 /* The About window floats over the desktop until OK (or Esc) takes it away. */
@@ -1032,6 +1135,7 @@ static const TuiCommand command_table[] = {
     { CMD_UP,     0, cmd_up },
     { CMD_RELOAD, 0, cmd_reload },
     { CMD_VIEW,   0, cmd_view },
+{ CMD_HIDDEN, 0, cmd_hidden },
     { CMD_QUIT,   0, cmd_quit },
     TUI_COMMANDS_END
 };
@@ -1045,8 +1149,16 @@ static TuiMenuItem file_items[] = {
 };
 
 static TuiMenuItem view_items[] = {
-    { "Preview",   CMD_VIEW,   TUI_KEY_F3,   0 }
+    { "Two lists",   CMD_VIEW,   TUI_KEY_F3,   0 },
+    { "Show hidden", CMD_HIDDEN, TUI_KEY_F4,   0 }
 };
+
+/* The entries say what they will do, so they change with the state. */
+static void view_labels_update(const App *app)
+{
+    view_items[0].text = app->preview_on ? "Two lists" : "Preview";
+    view_items[1].text = show_hidden ? "Hide hidden" : "Show hidden";
+}
 
 static TuiMenuItem help_items[] = {
     { "About", CMD_ABOUT, TUI_KEY_F1, 0 }
@@ -1054,7 +1166,7 @@ static TuiMenuItem help_items[] = {
 
 static TuiMenu menus[] = {
     { "File", file_items, 5 },
-    { "View", view_items, 1 },
+    { "View", view_items, 2 },
     { "Help", help_items, 1 }
 };
 
@@ -1165,9 +1277,11 @@ int main(void)
     static App app;
     TuiEvent event;
     TuiControl *focus;
+    unsigned long last_probe;
 
     if (!tui_init())
         return 1;
+    ms_exec_forget();                      /* what a program left for itself is not for us */
     progress_app = &app;
     ms_exec_set_progress(load_progress, MS_PROGRESS_MIN);
 
@@ -1180,6 +1294,7 @@ int main(void)
 
     app.preview_on = ms_preview_default();
     build_screen(&app);
+    view_labels_update(&app);
     tui_add(&app.desktop.control, &app.screen.control);
 
     panel_load(&app.left, 0);
@@ -1189,7 +1304,23 @@ int main(void)
     app.notice = 0;
     tui_desktop_set_focus(&app.desktop, &app.left.list.control);
 
+    last_probe = ms_clock_ms();
+
     while (app.running) {
+        /* The PC may show up after the shell started (the monitor window opens later): at the
+         * root, with no PC yet, look again every few seconds. Asking blocks for about half a
+         * second when nobody answers, hence the long interval. */
+        if (at_root(&app.left) && !ms_pc_present(0) &&
+            ms_clock_ms() - last_probe >= PC_PROBE_MS) {
+            if (ms_pc_present(1)) {
+                app.preview.valid = 0;
+                panel_reload(&app.left);
+                if (!app.preview_on && at_root(&app.right))
+                    panel_reload(&app.right);
+            }
+            last_probe = ms_clock_ms();
+        }
+
         status_update(&app);
         preview_update(&app);
         tui_draw_pending(&app.desktop);

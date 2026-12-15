@@ -22,4 +22,12 @@ int ms_exec(const char *path, const char **error);
 typedef void (*MsProgress)(const char *path, unsigned done, unsigned total);
 void ms_exec_set_progress(MsProgress fn, unsigned min_bytes);
 
+/*
+ * The program starts in the folder it is in: before jumping, ms_exec leaves that path in a block
+ * of memory and the program's runtime takes it as its current directory (runtime/src/vfs.c,
+ * ENV_ADDRESS), so fopen("DOOM1.WAD") finds the file next to DOOM.APP. When the shell starts
+ * again it calls this to forget what is left in the block.
+ */
+void ms_exec_forget(void);
+
 #endif

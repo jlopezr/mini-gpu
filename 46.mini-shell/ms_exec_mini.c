@@ -27,7 +27,10 @@
 
 #define SLED_BYTES   8192u
 #define SLED_ADDRESS 0x01EFE000u            /* 8 KB aligned, just below the shell */
-#define LOAD_LIMIT   SLED_ADDRESS           /* a program must fit under the sled */
+#define ENV_ADDRESS  0x01EFD000u            /* 4 KB under the sled: "CWD1" and the folder (vfs.c) */
+#define ENV_MAGIC    0x31445743u
+#define ENV_CAP      256u
+#define LOAD_LIMIT   ENV_ADDRESS            /* a program must fit under that block */
 #define MIN_MEMORY   0x02000000u            /* the shell is in the last MB of 32 MiB */
 #define SYSID_MEM_SIZE (*(volatile unsigned *)0x80000014u)
 #define JR_R31       0xB81F0000u            /* what `JR R31` assembles to */
@@ -36,6 +39,32 @@
 static unsigned char chunk[CHUNK];
 static MsProgress progress_fn;
 static unsigned progress_min;
+
+void ms_exec_forget(void)
+{
+    if (SYSID_MEM_SIZE >= MIN_MEMORY)
+        *(volatile unsigned *)ENV_ADDRESS = 0u;
+}
+
+/* The folder of `path`: "/pc/games/doom/DOOM.APP" -> "/pc/games/doom"; "/X.APP" -> "/". */
+static void leave_folder(const char *path)
+{
+    volatile unsigned *block = (volatile unsigned *)ENV_ADDRESS;
+    volatile char *text = (volatile char *)ENV_ADDRESS + 4;
+    unsigned length = (unsigned)strlen(path);
+    unsigned i;
+
+    while (length > 1 && path[length - 1] != '/')
+        --length;
+    if (length > 1)
+        --length;                            /* the slash before the name */
+    if (length >= ENV_CAP)
+        return;                              /* does not fit: the program keeps "/" */
+    for (i = 0; i < length; ++i)
+        text[i] = path[i];
+    text[length] = '\0';
+    *block = ENV_MAGIC;
+}
 
 void ms_exec_set_progress(MsProgress fn, unsigned min_bytes)
 {
@@ -95,6 +124,7 @@ int ms_exec(const char *path, const char **error)
         return -1;
     }
 
+    leave_folder(path);
     sled = (volatile unsigned *)SLED_ADDRESS;
     for (i = 0; i < SLED_BYTES / 4 - 1; ++i)
         sled[i] = 0;                         /* NOP */

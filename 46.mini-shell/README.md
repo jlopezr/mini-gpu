@@ -134,10 +134,30 @@ El simulador va a ~200 K instrucciones por segundo: los guiones llevan esperas c
 No modela la caché de instrucciones: un fallo del barrido de 8 KB solo se vería en la
 placa.
 
+## Ocultos, `/pc` automático y barra de carga
+
+- **F4** (View → Show hidden) muestra u oculta los nombres que empiezan por `.`. Por defecto
+  están ocultos (salvo `..`).
+- Si en la raíz no hay `pc`, el shell vuelve a preguntar si hay PC cada 4 s (`PC_PROBE_MS`),
+  sin F5. Cada pregunta sin PC bloquea ~0,5 s.
+- Los programas de 1 MiB o más (`MS_PROGRESS_MIN`) muestran `NOMBRE [####....] NN%` en la
+  barra de estado mientras se cargan. La barra debe caber en ~36 caracteres.
+
+## Directorio actual
+
+El runtime (`vfs.c`) tiene `chdir`/`getcwd` (`<unistd.h>`) y las rutas relativas cuelgan de
+él. Al lanzar un `.APP` el shell deja su carpeta en `0x01EFD000` (`"CWD1"` + ruta) y el
+runtime del programa la lee al primer uso. Por eso el límite de carga baja a `0x01EFD000`.
+
+## Iconos
+
+- Carpeta: `.directory.ico` dentro de ella. `/sd` y `/pc` llevan uno incorporado
+  (`ms_builtin_icons.h`).
+- Programa: `.NOMBRE.ICO` junto a `NOMBRE.APP` (p. ej. `pc/apps/.BASIC.ICO`).
+- Todos se generan con `icons/make_icons.py` (32x32, 16 colores).
 ## Pendiente
 
 - Más acciones por tipo (`.BAS`, `.FTH`…); `.app` o `.bin` como extensión final.
-- Iconos para los programas (hoy solo se dibujan los `.ICO`).
 - «Set as root» (`fs_mount("/", carpeta)`) para elegir la raíz por defecto de los programas.
 - Copiar, borrar, crear carpetas (la escritura en `/sd` ya existe en el runtime).
 - Probar `/pc` y la vista previa en la placa con un teclado interactivo.

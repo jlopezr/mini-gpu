@@ -13,7 +13,7 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $env:MS_SD_ROOT = Join-Path $here 'sd'
 $failed = 0
 
-foreach ($n in 1..14) {
+foreach ($n in 1..17) {
     $env:MS_SCENARIO = "$n"
     # 1 to 10 are about the two lists; from 11 on the right side is the preview.
     if ($n -le 10) { $env:MS_PANELS = '2' } else { Remove-Item Env:MS_PANELS -ErrorAction SilentlyContinue }

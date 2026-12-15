@@ -23,6 +23,11 @@ static const char *volume_root(const char *name)
     return (root != 0 && root[0] != '\0') ? root : 0;
 }
 
+unsigned long ms_clock_ms(void)
+{
+    return (unsigned long)GetTickCount();
+}
+
 int ms_pc_present(int rescan)
 {
     const char *root;

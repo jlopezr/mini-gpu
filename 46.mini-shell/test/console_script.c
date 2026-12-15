@@ -1,6 +1,6 @@
 /*
  * A console backend with the keys written down, for running mini-shell without a
- * terminal: it feeds the keys of a scenario (MS_SCENARIO=1..14), and when they run
+ * terminal: it feeds the keys of a scenario (MS_SCENARIO=1..17), and when they run
  * out it prints the screen and exits. The scenarios depend on the card in test\sd.
  */
 #include <stdio.h>
@@ -66,6 +66,15 @@ static const int scenario13[] = { E, D, D };
 /* F3: the second list in place of the preview, in the same place as the first one. */
 static const int scenario14[] = { E, D, TUI_KEY_F3 };
 
+/* Into pc and F4: View > Show hidden brings out .hidden.txt, which was not in the list. */
+static const int scenario15[] = { E, TUI_KEY_F4 };
+
+/* Into sd and down to DOCS: it has a .directory.ico, so the preview draws its icon. */
+static const int scenario16[] = { D, E, D };
+
+/* Into pc, into JUEGOS and down to TETRIS.APP: .TETRIS.ICO next to it gives it an icon. */
+static const int scenario17[] = { E, D, E, D };
+
 int tui_console_init(void)
 {
     const char *s;
@@ -74,7 +83,7 @@ int tui_console_init(void)
     static const int *const table[] = {
         scenario1, scenario2, scenario3, scenario4,
         scenario5, scenario6, scenario7, scenario8, scenario9, scenario10,
-scenario11, scenario12, scenario13, scenario14
+scenario11, scenario12, scenario13, scenario14, scenario15, scenario16, scenario17
     };
     static const int lengths[] = {
         (int)(sizeof(scenario1) / sizeof(scenario1[0])),
@@ -90,12 +99,15 @@ scenario11, scenario12, scenario13, scenario14
 (int)(sizeof(scenario11) / sizeof(scenario11[0])),
 (int)(sizeof(scenario12) / sizeof(scenario12[0])),
 (int)(sizeof(scenario13) / sizeof(scenario13[0])),
-(int)(sizeof(scenario14) / sizeof(scenario14[0]))
+(int)(sizeof(scenario14) / sizeof(scenario14[0])),
+(int)(sizeof(scenario15) / sizeof(scenario15[0])),
+(int)(sizeof(scenario16) / sizeof(scenario16[0])),
+(int)(sizeof(scenario17) / sizeof(scenario17[0]))
     };
 
     s = getenv("MS_SCENARIO");
     n = s != 0 ? atoi(s) : 1;
-    if (n < 1 || n > 14)
+    if (n < 1 || n > 17)
         n = 1;
     keys = table[n - 1];
     key_count = lengths[n - 1];
