@@ -10,6 +10,7 @@ de instrucciones reales se delega en minigpu_isa.py.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -859,10 +860,31 @@ def imm16_for(mnemonic: str, text: str, labels: dict[str, int]) -> int:
     return require_unsigned(value, 16, f"inmediato {mnemonic}")
 
 
+# Direccion a la que se carga la imagen (`--base`). Las etiquetas valen base + desplazamiento y los saltos
+# se miden desde ahi; `SourceLine.pc` sigue siendo relativo a la imagen. Solo se fija dentro de
+# `assemble_program` y `format_listing`, con `load_base`.
+LOAD_BASE = 0
+BASE_ALIGN = 4096
+
+
+@contextlib.contextmanager
+def load_base(base: int, relocatable: bool = False):
+    global LOAD_BASE
+    if base < 0 or base % BASE_ALIGN:
+        raise AsmError(f"--base debe ser multiplo de {BASE_ALIGN}: {base:#x}")
+    if base and relocatable:
+        raise AsmError("--base no se combina con un objeto para el linker")
+    previous, LOAD_BASE = LOAD_BASE, base
+    try:
+        yield
+    finally:
+        LOAD_BASE = previous
+
+
 def branch_word_offset(mnemonic: str, target: str, line: SourceLine,
                        labels: dict[str, int]) -> int:
     target_pc = resolve_target(target, labels)
-    return branch_offset(target_pc, line.pc, target_width(mnemonic))
+    return branch_offset(target_pc, line.pc + LOAD_BASE, target_width(mnemonic))
 
 
 def parse_i3_operands(mnemonic: str, ops: list[str]) -> tuple[int, int, str]:
@@ -1190,7 +1212,7 @@ def _layout_once(source: str,
     image_size = align_to(pc, 4)
 
     labels = {
-        name: bases[section_name] + offset
+        name: LOAD_BASE + bases[section_name] + offset
         for name, (section_name, offset) in label_offsets.items()
     }
     # Solo se importa lo que nadie definio aqui (ver `.extern`).
@@ -1735,22 +1757,26 @@ def assemble_program(source: str, base_dir: Path | None = None,
                      origin: str = ENTRADA,
                      include_dirs: tuple[Path, ...] = (),
                      defines: frozenset[str] = frozenset(),
-                     relocatable: bool = False) -> AssemblyResult:
+                     relocatable: bool = False, base: int = 0) -> AssemblyResult:
     """Assemble source and return binary plus internal assembly metadata.
 
     `relocatable`: the result is going to a linker (VOBJ/JSON object), so no
-    `LI` that names a label is relaxed to one word (see `layout_pass`)."""
-    lines, labels, image_size, equates, info = layout_pass(
-        source, base_dir, origin, include_dirs, defines, relocatable)
-    image = emit_image(lines, labels, image_size)
-    return AssemblyResult(
-        sections=build_sections(image, info),
-        symbols=build_symbols(labels, equates, info),
-        relocations=build_relocations(lines, labels, equates, info),
-        fragments=build_fragments(lines, image),
-        image=image,
-        address_to_source=build_address_to_source(lines),
-    )
+    `LI` that names a label is relaxed to one word (see `layout_pass`).
+    `base`: address the image will be loaded at (multiple of 4096). Labels and
+    absolute `LI`/`.word` values include it; the image itself still starts at
+    byte 0 of the file."""
+    with load_base(base, relocatable):
+        lines, labels, image_size, equates, info = layout_pass(
+            source, base_dir, origin, include_dirs, defines, relocatable)
+        image = emit_image(lines, labels, image_size)
+        return AssemblyResult(
+            sections=build_sections(image, info),
+            symbols=build_symbols(labels, equates, info),
+            relocations=build_relocations(lines, labels, equates, info),
+            fragments=build_fragments(lines, image),
+            image=image,
+            address_to_source=build_address_to_source(lines),
+        )
 
 
 def unresolved_references(result: AssemblyResult) -> list[str]:
@@ -1766,13 +1792,15 @@ def unresolved_references(result: AssemblyResult) -> list[str]:
 def assemble_bytes(source: str, base_dir: Path | None = None,
                    origin: str = ENTRADA,
                    include_dirs: tuple[Path, ...] = (),
-                   defines: frozenset[str] = frozenset()) -> bytes:
-    """`base_dir`, `origin` e `include_dirs` solo importan si el fuente usa
+                   defines: frozenset[str] = frozenset(),
+                   base: int = 0) -> bytes:
+    """`base`: direccion de carga (ver `assemble_program`).
+    `base_dir`, `origin` e `include_dirs` solo importan si el fuente usa
     `.include`: la carpeta del propio fichero, el nombre con el que citarlo en
     los errores, y las carpetas extra de busqueda. Ensamblar una cadena suelta
     sigue funcionando igual que antes de que existiera la directiva.
     `defines` son los simbolos de `-D` para `.ifdef`/`.ifndef`."""
-    result = assemble_program(source, base_dir, origin, include_dirs, defines)
+    result = assemble_program(source, base_dir, origin, include_dirs, defines, base=base)
     unresolved = unresolved_references(result)
     if unresolved:
         raise AsmError(f"simbolos .extern usados y sin definir: {', '.join(unresolved)}")
@@ -1853,8 +1881,10 @@ def format_listing(source: str, base_dir: Path | None = None,
                    origin: str = ENTRADA,
                    include_dirs: tuple[Path, ...] = (),
                    defines: frozenset[str] = frozenset(),
-                   relocatable: bool = False) -> str:
+                   relocatable: bool = False, base: int = 0) -> str:
     """Listado PC -> palabra -> fuente, mas la tabla de etiquetas.
+    Con `base` los PC y las etiquetas del listado se dan relativos a la imagen (suma `base` para la
+    direccion real); solo cambian los valores que el codigo calcula con ellas.
 
     No es un desensamblador: no decodifica la imagen, sino que empareja cada
     linea del fuente ya expandido con el PC que le asigno la pasada 1 y con la
@@ -1862,10 +1892,13 @@ def format_listing(source: str, base_dir: Path | None = None,
     -- tipicamente el `pc` que reporta la placa -- es lo mismo, y no obliga a
     mantener una tabla de decodificacion en paralelo a `minigpu_isa.py`.
     """
-    lines, labels, _, equates, info = layout_pass(
-        source, base_dir, origin, include_dirs, defines, relocatable)
+    with load_base(base, relocatable):
+        lines, labels, _, equates, info = layout_pass(
+            source, base_dir, origin, include_dirs, defines, relocatable)
     image = assemble_program(source, base_dir, origin, include_dirs, defines,
-                             relocatable).image
+                             relocatable, base).image
+    labels = {name: (value - base if name in info.label_section else value)
+              for name, value in labels.items()}
 
     # Las constantes de `.equ` comparten espacio de nombres con las etiquetas
     # pero no son posiciones del programa: anotarlas en el listado llenaria
@@ -1945,6 +1978,10 @@ def main() -> None:
                         metavar="FILE",
                         help="Listing of PC / word / source and symbol table. "
                              "Without argument, it goes to the screen")
+    parser.add_argument("--base", type=lambda text: int(text, 0), default=0, metavar="ADDRESS",
+                        help="Address the program will be loaded at (multiple of 4096, "
+                             "e.g. 0x01F00000). Labels and absolute values use it; the "
+                             ".bin still starts with the first instruction. Default 0")
     args = parser.parse_args()
 
     source = args.input.read_text(encoding="utf-8")
@@ -1955,7 +1992,7 @@ def main() -> None:
         # colocacion (LI con etiqueta en dos palabras), para que coincidan.
         relocatable = bool(args.vobj_output or args.json_output)
         result = assemble_program(source, args.input.parent, args.input.name,
-                                  tuple(args.include_dir), defines, relocatable)
+                                  tuple(args.include_dir), defines, relocatable, args.base)
     except AsmError as e:
         raise SystemExit(f"error: {e}")
 
@@ -1989,7 +2026,8 @@ def main() -> None:
     if args.listing:
         try:
             listing = format_listing(source, args.input.parent, args.input.name,
-                                     tuple(args.include_dir), defines, relocatable)
+                                     tuple(args.include_dir), defines, relocatable,
+                                     args.base)
         except AsmError as e:                       # no deberia: ya ensamblo
             raise SystemExit(f"error: {e}")
         if str(args.listing) == "-":

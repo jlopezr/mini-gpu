@@ -95,6 +95,16 @@ def main() -> None:
         metavar=("ADDRESS", "SIZE", "FILE"),
         help="vuelca una región de memoria después de ejecutar el programa",
     )
+    parser.add_argument(
+        "--load",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("ADDRESS", "FILE"),
+        help="carga ademas FILE (.asm, .bin o .hex) en ADDRESS antes de arrancar. Se puede repetir. "
+             "El PC sigue empezando en 0: el programa de arriba suele ser un trampolin que salta ahi "
+             "(p. ej. 46.mini-shell/top_trampoline.asm con el shell en 0x01F00000)",
+    )
     sim_peripherals.add_arguments(parser)
     sim_profile.add_arguments(parser)
     args = parser.parse_args()
@@ -103,6 +113,7 @@ def main() -> None:
         sim_peripherals.warn_missing_video(args.program, args)
         cpu = CPU(args.memory_size, **sim_peripherals.from_arguments(args))
         program = load_program_file(args.program)
+        extra = [(int(address, 0), load_program_file(Path(name))) for address, name in args.load]
         profile = sim_profile.from_arguments(args)
     except (ValueError, OSError) as exc:
         # Una entrada mala no es un fallo del simulador, asi que no sale como
@@ -110,6 +121,12 @@ def main() -> None:
         print(f"Simulador: {exc}", file=sys.stderr)
         raise SystemExit(2) from None
     cpu.load_program(program)
+    for address, data in extra:
+        try:
+            cpu.load_program(data, address)
+        except (ValueError, IndexError, OSError) as exc:
+            print(f"Simulador: --load {address:#x}: {exc}", file=sys.stderr)
+            raise SystemExit(2) from None
     sim_peripherals.start_display(cpu)
     limited = None
     try:

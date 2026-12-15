@@ -210,7 +210,7 @@ def build(program: Path, output: Path | None = None, board: bool = False,
           outdir: Path | None = None, includes: tuple[Path, ...] = (),
           data: tuple[tuple[str, Path], ...] = (), sources: tuple[Path, ...] = (),
           defines: tuple[str, ...] = (), fp32: bool = False,
-          far_calls: bool = False, opt_stats: bool = False) -> Path:
+          far_calls: bool = False, opt_stats: bool = False, base: int = 0) -> Path:
     """`data`: (etiqueta, fichero) de cada binario que se pega tras el codigo. `program` da el nombre a la
     imagen y suele llevar `main`. `sources`: el resto de ficheros, en orden: los .c se compilan y optimizan
     juntos, los demas (.s, .asm, .inc) se incluyen sin tocar tras el codigo. Con algun .c se pone el arranque."""
@@ -249,7 +249,7 @@ def build(program: Path, output: Path | None = None, board: bool = False,
         + "".join(f'.include "{path.as_posix()}"\n' for path in (*startup, *compiled, *by_hand)) + blobs,
         encoding="utf-8")
     image = assemble_bytes(wrapper.read_text(encoding="utf-8"), wrapper.parent, wrapper.name,
-                           INCLUDE_DIRS)
+                           INCLUDE_DIRS, base=base)
     output.write_bytes(image)
     write_hex(image, output.with_suffix(".hex"))
     return output
@@ -287,13 +287,18 @@ def main(argv: list[str] | None = None) -> int:
                         help="convierte llamadas directas en LI+JALR para imágenes mayores de 128 KiB")
     parser.add_argument("--opt-stats", action="store_true",
                         help="muestra las instrucciones que añade o elimina cada pase de mini-opt")
+    parser.add_argument("--base", type=lambda text: int(text, 0), default=0, metavar="DIRECCION",
+                        help="direccion a la que se cargara la imagen (multiplo de 4096), p. ej. 0x01F00000. "
+                             "No se puede subir con --load: la carga siempre es en 0")
     args = parser.parse_args(argv)
     if args.load and args.prototype is None:
         parser.error("--load necesita -p/--prototype")
+    if args.load and args.base:
+        parser.error("--load carga en 0: no se combina con --base")
     board = args.prototype is not None
     try:
         out = build(args.program, args.output, board, args.output_dir, tuple(args.includes), tuple(args.data),
-                    tuple(args.sources), tuple(args.defines), args.fp32, args.far_calls, args.opt_stats)
+                    tuple(args.sources), tuple(args.defines), args.fp32, args.far_calls, args.opt_stats, args.base)
     except BuildError as error:
         print(error, file=sys.stderr)
         return 1
