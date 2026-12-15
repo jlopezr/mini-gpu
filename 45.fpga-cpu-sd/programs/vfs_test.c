@@ -63,7 +63,7 @@ static int folders(void) {
     if (remove("/pc/NUEVA/b.txt") != 0) return 42;
     if (remove("/pc/NUEVA") != 0) return 43;
     if (look("/pc", 0) != before) return 44;
-    if (opendir("/sd") != 0 || mkdir("/sd/x") == 0) return 45;
+    if (look("/sd", "HOLA.TXT") != DT_REG || mkdir("/sd/x") == 0) return 45;
     return 0;
 }
 

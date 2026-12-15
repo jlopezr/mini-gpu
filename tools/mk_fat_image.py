@@ -1,10 +1,11 @@
 """Crea una imagen FAT16 o FAT32 pequena, sin particionar, con unos ficheros.
 
-Sirve de microSD para el simulador (--sd-image). Solo directorio raiz; los
-nombres que no caben en 8.3 llevan entradas de nombre largo (LFN) y un alias
-NOMBRE~1. Para probar, no para formatear tarjetas.
+Sirve de microSD para el simulador (--sd-image). Un argumento que es una carpeta
+entra con todo lo que tiene, subcarpetas incluidas; los nombres que no caben en 8.3
+llevan entradas de nombre largo (LFN) y un alias NOMBRE~1. Para probar, no para
+formatear tarjetas.
 
-    python tools/mk_fat_image.py card.img hola.txt datos.bin
+    python tools/mk_fat_image.py card.img hola.txt datos.bin carpeta
 """
 
 from __future__ import annotations
@@ -78,7 +79,18 @@ def long_entries(name: str, short: bytes) -> bytes:
     return bytes(result)
 
 
-def build(files: dict[str, bytes], fat32: bool = False) -> bytes:
+def entries_length(children: dict) -> int:
+    """Bytes que ocupan en un directorio las entradas de `children` (sin . ni ..)."""
+    total = 0
+    for name in children:
+        total += 32
+        if short_name(name) is None:
+            total += 32 * ((len(name.encode("utf-16-le")) // 2 + 12) // 13)
+    return total
+
+
+def build(files: dict, fat32: bool = False) -> bytes:
+    """`files`: nombre -> bytes (un fichero) o nombre -> dict (una carpeta, igual)."""
     # El tipo de FAT lo decide el numero de clusteres, no una etiqueta.
     clusters = 66_000 if fat32 else 8_000
     width = 4 if fat32 else 2
@@ -117,9 +129,9 @@ def build(files: dict[str, bytes], fat32: bool = False) -> bytes:
         for cluster in range(2, free):
             table[cluster] = cluster + 1 if cluster + 1 < free else end
 
-    entries = bytearray()
-    taken = {short for short in map(short_name, files) if short}
-    for name, data in files.items():
+    def store(data: bytes) -> int:
+        """Pone `data` en clusteres seguidos y devuelve el primero (0 si esta vacio)."""
+        nonlocal free
         count = (len(data) + SECTOR - 1) // SECTOR
         first = free if count else 0
         for index in range(count):
@@ -128,18 +140,56 @@ def build(files: dict[str, bytes], fat32: bool = False) -> bytes:
             chunk = data[index * SECTOR:(index + 1) * SECTOR]
             image[start:start + len(chunk)] = chunk
             free += 1
-        short = short_name(name)
-        if short is None:
-            short = alias(name, taken)
-            taken.add(short)
-            entries += long_entries(name, short)
-        entry = bytearray(32)
-        entry[0:11] = short
-        entry[11] = 0x20
-        struct.pack_into("<H", entry, 20, first >> 16)
-        struct.pack_into("<HI", entry, 26, first & 0xFFFF, len(data))
-        entries += entry
+        return first
 
+    def reserve(length: int) -> int:
+        """Encadena los clusteres de `length` bytes y devuelve el primero; se rellenan despues."""
+        nonlocal free
+        first = free
+        for index in range((length + SECTOR - 1) // SECTOR):
+            table[free] = free + 1 if (index + 1) * SECTOR < length else end
+            free += 1
+        return first
+
+    def dot_entry(name: bytes, cluster: int) -> bytes:
+        entry = bytearray(32)
+        entry[0:11] = name.ljust(11)
+        entry[11] = 0x10
+        struct.pack_into("<H", entry, 20, cluster >> 16)
+        struct.pack_into("<H", entry, 26, cluster & 0xFFFF)
+        return bytes(entry)
+
+    def directory(children: dict, own: int, parent: int) -> bytes:
+        """Las entradas de `children`; `own` y `parent` son los clusteres de . y .. (0: la raiz)."""
+        entries = bytearray()
+        if own:
+            entries += dot_entry(b".", own) + dot_entry(b"..", parent)
+        taken = {short for short in map(short_name, children) if short}
+        for name, node in children.items():
+            if isinstance(node, dict):
+                # Su sitio se reserva antes de los hijos: . y .. necesitan el cluster.
+                first = reserve(64 + entries_length(node))
+                content = directory(node, first, own)
+                start = (data_start + first - 2) * SECTOR
+                image[start:start + len(content)] = content
+                attributes, size = 0x10, 0
+            else:
+                first = store(node)
+                attributes, size = 0x20, len(node)
+            short = short_name(name)
+            if short is None:
+                short = alias(name, taken)
+                taken.add(short)
+                entries += long_entries(name, short)
+            entry = bytearray(32)
+            entry[0:11] = short
+            entry[11] = attributes
+            struct.pack_into("<H", entry, 20, first >> 16)
+            struct.pack_into("<HI", entry, 26, first & 0xFFFF, size)
+            entries += entry
+        return bytes(entries)
+
+    entries = directory(files, 0, 0)
     if len(entries) > (FAT32_ROOT_CLUSTERS * SECTOR if fat32 else ROOT_ENTRIES * 32):
         raise ValueError("demasiados ficheros para el directorio raiz")
     root = data_start * SECTOR if fat32 else (reserved + fat_sectors) * SECTOR
@@ -149,13 +199,20 @@ def build(files: dict[str, bytes], fat32: bool = False) -> bytes:
     return bytes(image)
 
 
+def read_tree(path: Path):
+    """Los bytes de un fichero, o un dict nombre -> contenido de una carpeta."""
+    if path.is_dir():
+        return {child.name: read_tree(child) for child in sorted(path.iterdir())}
+    return path.read_bytes()
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("image", type=Path)
     parser.add_argument("files", type=Path, nargs="*")
     parser.add_argument("--fat32", action="store_true", help="FAT32 (unos 33 MB)")
     args = parser.parse_args(argv)
-    content = {path.name: path.read_bytes() for path in args.files}
+    content = {path.name: read_tree(path) for path in args.files}
     args.image.write_bytes(build(content, args.fat32))
     return 0
 

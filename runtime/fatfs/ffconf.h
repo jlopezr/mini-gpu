@@ -8,7 +8,16 @@
 / Function Configurations
 /---------------------------------------------------------------------------*/
 
-#define FF_FS_READONLY	1
+/* VFS_SD_WRITABLE (nuestra, no de FatFs): 1 deja escribir en /sd -fwrite, mkdir, remove,
+/  rename-; 0, por defecto, la deja de solo lectura y el codigo de escritura ni se compila.
+/  Se cambia aqui o con -D VFS_SD_WRITABLE=1 al compilar (mini-cc -D lo pasa a todas las
+/  unidades, y tienen que verlo todas). Una escritura mal hecha estropea la tarjeta: se
+/  prueba con una que no importe. */
+#ifndef VFS_SD_WRITABLE
+#define VFS_SD_WRITABLE 0
+#endif
+
+#define FF_FS_READONLY	(!VFS_SD_WRITABLE)
 /* This option switches read-only configuration. (0:Read/Write or 1:Read-only)
 /  Read-only configuration removes writing API functions, f_write(), f_sync(),
 /  f_unlink(), f_mkdir(), f_chmod(), f_rename(), f_truncate(), f_getfree()

@@ -1,6 +1,7 @@
-/* dirent.h - carpetas (runtime/src/vfs.c). Hoy solo las de /pc: en /sd todo
- * esto falla. Borrar y renombrar son remove() y rename(), de stdio.h; remove()
- * tambien quita una carpeta vacia.
+/* dirent.h - carpetas (runtime/src/vfs.c). En /pc todo; en /sd solo
+ * opendir/readdir/closedir (mkdir, remove y rename fallan, salvo con
+ * VFS_SD_WRITABLE=1: ver runtime/fatfs/ffconf.h). Borrar y renombrar son
+ * remove() y rename(), de stdio.h; remove() tambien quita una carpeta vacia.
  */
 #ifndef MINI_DIRENT_H
 #define MINI_DIRENT_H

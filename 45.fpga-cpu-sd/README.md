@@ -82,7 +82,7 @@ vvp sd.vvp
 | Fichero | Qué es |
 |---|---|
 | [`sd.h`](../runtime/include/sd.h), [`sd.c`](../runtime/src/sd.c) | Driver: `sd_init`, `sd_read`, `sd_write`, por sectores |
-| [`runtime/fatfs/`](../runtime/fatfs/) | FatFs R0.15 de ChaN (ver `LICENSE.txt`), solo lectura, con nombres largos (página 437); `diskio.c` la une al driver |
+| [`runtime/fatfs/`](../runtime/fatfs/) | FatFs R0.15 de ChaN (ver `LICENSE.txt`), con nombres largos (página 437); de solo lectura salvo `VFS_SD_WRITABLE=1` (ver abajo); `diskio.c` la une al driver |
 | [`vfs.c`](../runtime/src/vfs.c), [`vfs_sd.c`](../runtime/src/vfs_sd.c), [`vfs_pc.c`](../runtime/src/vfs_pc.c) | `fopen`, `fread`, `fwrite`, `fseek`, `ftell`, `feof`, `fclose`, las carpetas de [`dirent.h`](../runtime/include/dirent.h) y los montajes |
 | [`remote_fs.py`](../tools/remote_fs.py) | El lado PC de `/pc`; ahí está el formato de las tramas |
 
@@ -90,7 +90,7 @@ vvp sd.vvp
 
 | Ruta | Qué es |
 |---|---|
-| `/sd/...` | La microSD, solo lectura |
+| `/sd/...` | La microSD: lectura y carpetas (`opendir`, `readdir`); escritura solo con `VFS_SD_WRITABLE=1` |
 | `/pc/...` | Una carpeta del PC: lectura, escritura, `opendir`, `mkdir`, `remove`, `rename` |
 | `/...` y relativas | `/pc` si el PC contesta al primer `fopen`; si no, `/sd` |
 
@@ -119,6 +119,19 @@ python 45.fpga-cpu-sd\monitor.py uart --fs carpeta --run    # terminal y fichero
 python 45.fpga-cpu-sd\monitor.py input --fs carpeta --run   # teclado, ratón y ficheros
 ```
 
+## Escribir en la SD
+
+`/sd` es de **solo lectura** salvo que se compile con `-D VFS_SD_WRITABLE=1` (o se
+cambie el valor por defecto en [`runtime/fatfs/ffconf.h`](../runtime/fatfs/ffconf.h)).
+Entonces FatFs deja de ser `FF_FS_READONLY` y `/sd` admite `fopen` con `"w"` y `"a"`,
+`fwrite`, `mkdir`, `remove` (un fichero o una carpeta vacía) y `rename` (no pisa un
+destino que existe). Sin la constante ese código ni se compila (unos 8,5 KB menos) y
+esas funciones fallan. `mini-cc -D` la pasa a todas las unidades, y la tienen que ver todas.
+
+Probado **solo en el simulador** con [`programs/vfs_sd_write_test.c`](programs/vfs_sd_write_test.c):
+`--sd-image` con `HOLA.TXT` y `--sd-output` para ver cómo queda (`NUEVO.TXT`, 700 bytes,
+sobrevive: se comprobó abriendo la imagen de salida con el mini-shell, 46). En la placa,
+no: una escritura mal hecha puede estropear la tarjeta, así que con una que no importe.
 ## Simulador
 
 `--sd-image FICHERO` pone una microSD simulada ([`tools/sim_sd.py`](../tools/sim_sd.py))
@@ -172,5 +185,5 @@ el tipo de direccionamiento del `CSD`.
 - `fopen` sobre ficheros de la SD sin probar en la placa: hace falta una tarjeta
   con los ficheros de `fs_test.c`.
 - Fase 2: DMA a SDRAM, con `ROPWAIT.INV` para invalidar la D-cache.
-- Escritura en la SD y un volumen `/ram`, si hacen falta.
+- Escritura en la SD **en la placa** (ver "Escribir en la SD"), y un volumen `/ram`, si hace falta.
 - La SD solo está emulada en el simulador de CPU (no en `sim-sys`).
