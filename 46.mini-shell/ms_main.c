@@ -502,10 +502,23 @@ static void pv_text(Preview *pv, int col, int row, const char *text, int attr)
 }
 
 /*
- * An icon of 32x32 pixels in 32x16 cells: each cell is an upper half block, the pixel
- * above in the foreground and the one below in the background; where only one of
- * them is opaque the cell is a half block of that one over the panel's blue.
+ * Two pixels, one over the other, in one cell: an upper half block with the pixel
+ * above in the foreground and the one below in the background. A pixel of -1 is
+ * transparent and shows `background` (a TUI color); the colors are TUI colors too.
  */
+static void pv_pair(Preview *pv, int col, int row, int top, int bottom, int background)
+{
+    if (top < 0 && bottom < 0)
+        pv_cell(pv, col, row, ' ', TUI_ATTR(TUI_LIGHTGRAY, background));
+    else if (top < 0)
+        pv_cell(pv, col, row, TUI_CH_LOWER_HALF, TUI_ATTR(bottom, background));
+    else if (bottom < 0)
+        pv_cell(pv, col, row, TUI_CH_UPPER_HALF, TUI_ATTR(top, background));
+    else
+        pv_cell(pv, col, row, TUI_CH_UPPER_HALF, TUI_ATTR(top, bottom));
+}
+
+/* An icon of 32x32 pixels in 32x16 cells, over the panel's blue. */
 static void pv_icon(Preview *pv, const unsigned char *ico, int col, int row)
 {
     int x, y, top, bottom;
@@ -514,20 +527,180 @@ static void pv_icon(Preview *pv, const unsigned char *ico, int col, int row)
         for (x = 0; x < MS_ICO_SIZE; ++x) {
             top = ms_ico_pixel(ico, x, y);
             bottom = ms_ico_pixel(ico, x, y + 1);
-            if (top < 0 && bottom < 0)
-                pv_cell(pv, col + x, row + y / 2, ' ', PANEL_ATTR);
-            else if (top < 0)
-                pv_cell(pv, col + x, row + y / 2, TUI_CH_LOWER_HALF,
-                        TUI_ATTR((int)ms_ico_color((unsigned)bottom), TUI_BLUE));
-            else if (bottom < 0)
-                pv_cell(pv, col + x, row + y / 2, TUI_CH_UPPER_HALF,
-                        TUI_ATTR((int)ms_ico_color((unsigned)top), TUI_BLUE));
-            else
-                pv_cell(pv, col + x, row + y / 2, TUI_CH_UPPER_HALF,
-                        TUI_ATTR((int)ms_ico_color((unsigned)top),
-                                 (int)ms_ico_color((unsigned)bottom)));
+            pv_pair(pv, col + x, row + y / 2,
+                    top < 0 ? -1 : (int)ms_ico_color((unsigned)top),
+                    bottom < 0 ? -1 : (int)ms_ico_color((unsigned)bottom),
+                    TUI_BLUE);
         }
     }
+}
+
+/*
+ * ------------------------------------------------------------
+ * The welcome screen: what the right side shows at the root, with nothing chosen
+ * yet. The "MiniGPU" of the logo (1.isa/minigpu.png) in its blocks, 5 pixels tall,
+ * and what the machine says about itself.
+ * ------------------------------------------------------------
+ */
+
+#define MS_VERSION   "0.1"
+#define LOGO_W       30
+#define LOGO_H       8      /* 5 of letters, a blank row, the line, a blank row */
+#define WELCOME_BG   TUI_BLACK
+#define WELCOME_ATTR TUI_ATTR(TUI_LIGHTGRAY, WELCOME_BG)
+#define LABEL_ATTR   TUI_ATTR(TUI_LIGHTCYAN, WELCOME_BG)
+#define VALUE_ATTR   TUI_ATTR(TUI_WHITE, WELCOME_BG)
+
+typedef struct {
+    const char *rows[5];   /* '#' is a pixel */
+    int width;
+    int gap;               /* blank pixels after the letter */
+    int color;             /* a TUI color */
+} Glyph;
+
+static const Glyph wordmark[] = {
+    { { "#...#", "##.##", "#.#.#", "#...#", "#...#" }, 5, 1, TUI_WHITE },       /* M */
+    { { "#", ".", "#", "#", "#" },                     1, 1, TUI_WHITE },       /* i */
+    { { "....", "###.", "#..#", "#..#", "#..#" },      4, 1, TUI_WHITE },       /* n */
+    { { "#", ".", "#", "#", "#" },                     1, 2, TUI_WHITE },       /* i */
+    { { ".###", "#...", "#.##", "#..#", ".###" },      4, 1, TUI_LIGHTRED },    /* G */
+    { { "###.", "#..#", "####", "#...", "#..." },      4, 1, TUI_LIGHTGREEN },  /* P */
+    { { "#..#", "#..#", "#..#", "#..#", ".###" },      4, 0, TUI_LIGHTBLUE }    /* U */
+};
+
+/* The line under it, in the colors of the logo: five stretches of six pixels. */
+static const int underline[5] = {
+    TUI_LIGHTRED, TUI_YELLOW, TUI_LIGHTGREEN, TUI_LIGHTCYAN, TUI_LIGHTBLUE
+};
+
+static void pv_logo(Preview *pv, int col, int row)
+{
+    signed char px[LOGO_H][LOGO_W];
+    int g, x, y, at;
+
+    for (y = 0; y < LOGO_H; ++y)
+        for (x = 0; x < LOGO_W; ++x)
+            px[y][x] = -1;
+    at = 0;
+    for (g = 0; g < (int)(sizeof wordmark / sizeof wordmark[0]); ++g) {
+        for (y = 0; y < 5; ++y)
+            for (x = 0; x < wordmark[g].width; ++x)
+                if (wordmark[g].rows[y][x] == '#' && at + x < LOGO_W)
+                    px[y][at + x] = (signed char)wordmark[g].color;
+        at += wordmark[g].width + wordmark[g].gap;
+    }
+    for (x = 0; x < LOGO_W; ++x)
+        px[6][x] = (signed char)underline[x / 6];
+
+    for (y = 0; y < LOGO_H; y += 2)
+        for (x = 0; x < LOGO_W; ++x)
+            pv_pair(pv, col + x, row + y / 2, px[y][x], px[y + 1][x], WELCOME_BG);
+}
+
+/* The decimal text of v appended to dst. */
+static void append_uint(char *dst, int cap, unsigned long v)
+{
+    char num[12];
+
+    format_ulong(num, v);
+    append(dst, cap, num);
+}
+
+/* "label    value" on a line: the label in one color, the value in another. */
+static void pv_info(Preview *pv, int row, const char *label, const char *value)
+{
+    pv_text(pv, 1, row, label, LABEL_ATTR);
+    pv_text(pv, 11, row, value, VALUE_ATTR);
+}
+
+typedef struct {
+    int bit;               /* in DEVICES */
+    const char *name;
+} DeviceName;
+
+static const DeviceName device_names[] = {
+    { 2, "SDRAM" }, { 3, "EBR" }, { 4, "SERIAL" }, { 5, "VIDEO" }, { 6, "TIMER" },
+    { 7, "IRQ" }, { 8, "DMA" }, { 11, "INPUT" }, { 12, "AUDIO" }, { 13, "SD" }
+};
+
+static void pv_welcome(Preview *pv)
+{
+    MsSystem sys;
+    char line[48];
+    int row, i, used, width, length;
+
+    pv_fill(pv, WELCOME_ATTR);
+    pv_logo(pv, (pv->cols - LOGO_W) / 2, 1);
+    pv_text(pv, (pv->cols - 23) / 2, 5, "SMALL CHIP. BIG WORLDS.", WELCOME_ATTR);
+
+    ms_system_info(&sys);
+    row = 7;
+    line[0] = '\0';
+    append(line, (int)sizeof line, "mini-shell ");
+    append(line, (int)sizeof line, MS_VERSION);
+    pv_info(pv, row++, "Shell", line);
+
+    if (!sys.known) {
+        pv_info(pv, row++, "System", "Windows (no MMIO)");
+    } else {
+        line[0] = '\0';
+        append(line, (int)sizeof line, "prototype ");
+        append_uint(line, (int)sizeof line, sys.system_id);
+        pv_info(pv, row++, "System", line);
+
+        line[0] = '\0';
+        if (sys.has_cpu)
+            append(line, (int)sizeof line, "MiniCPU");
+        if (sys.has_gpu)
+            append(line, (int)sizeof line, line[0] != '\0' ? " + MiniGPU" : "MiniGPU");
+        if (line[0] == '\0')
+            append(line, (int)sizeof line, "none declared");
+        pv_info(pv, row++, "Cores", line);
+
+        line[0] = '\0';
+        append_uint(line, (int)sizeof line, sys.mem_size >> 20);
+        append(line, (int)sizeof line, " MiB");
+        pv_info(pv, row++, "RAM", line);
+
+        line[0] = '\0';
+        append(line, (int)sizeof line, "v");
+        append_uint(line, (int)sizeof line, (sys.mmio_version >> 8) & 0xffu);
+        append(line, (int)sizeof line, ".");
+        append_uint(line, (int)sizeof line, sys.mmio_version & 0xffu);
+        pv_info(pv, row++, "MMIO", line);
+
+        /* Like MMIO_VERSION, major in the high byte and minor in the low one: 0x062D is 6.45. */
+        line[0] = '\0';
+        append(line, (int)sizeof line, "v");
+        append_uint(line, (int)sizeof line, (sys.monitor_version >> 8) & 0xffu);
+        append(line, (int)sizeof line, ".");
+        append_uint(line, (int)sizeof line, sys.monitor_version & 0xffu);
+        pv_info(pv, row++, "Monitor", line);
+
+        /* The devices, as many per line as fit after the label. */
+        pv_text(pv, 1, row, "Devices", LABEL_ATTR);
+        used = 0;
+        width = pv->cols - 11;
+        for (i = 0; i < (int)(sizeof device_names / sizeof device_names[0]); ++i) {
+            if (!((sys.devices >> device_names[i].bit) & 1u))
+                continue;
+            length = (int)strlen(device_names[i].name);
+            if (used > 0 && used + 1 + length > width) {
+                ++row;
+                used = 0;
+            }
+            if (used > 0)
+                ++used;
+            pv_text(pv, 11 + used, row, device_names[i].name, VALUE_ATTR);
+            used += length;
+        }
+        ++row;
+    }
+
+    pv_info(pv, row++, "PC", ms_pc_present(0) ? "serving /pc" : "not connected");
+
+    if (pv->rows >= 2)
+        pv_text(pv, 1, pv->rows - 1, "F3 preview / lists    F1 about", WELCOME_ATTR);
 }
 
 /*
@@ -606,7 +779,9 @@ static void preview_update(App *app)
     is_up = 0;
     key[0] = '\0';
     v = tui_listbox_get_selected(&p->list);
-    if (p->failed) {
+    if (at_root(p)) {
+        append(key, FULL_CAP, "/");   /* the root shows the welcome, whatever is selected */
+    } else if (p->failed) {
         append(key, FULL_CAP, "!");
     } else if (v >= 0) {
         e = panel_entry(p, v);
@@ -623,7 +798,10 @@ static void preview_update(App *app)
     pv->shown[0] = '\0';
     append(pv->shown, FULL_CAP, key);
     pv->valid = 1;
-    preview_render(pv, e, is_up, p->failed, key);
+    if (key[0] == '/' && key[1] == '\0')
+        pv_welcome(pv);
+    else
+        preview_render(pv, e, is_up, p->failed, key);
     tui_invalidate(&pv->canvas.control);
 }
 
@@ -945,6 +1123,42 @@ static void build_screen(App *app)
     tui_add(&app->about_window.control, &app->about_ok.control);
 }
 
+/* Where ms_exec reports how much of a big program is loaded: a bar in the status line.
+ * Only for programs of MS_PROGRESS_MIN bytes or more; the small ones start without it. */
+#ifndef MS_PROGRESS_MIN
+#define MS_PROGRESS_MIN (1024u * 1024u)
+#endif
+static App *progress_app;
+
+static void load_progress(const char *path, unsigned done, unsigned total)
+{
+    char text[STATUS_CAP];
+    const char *name = path;
+    char shown[13];
+    int i, filled, bar = 12;
+
+    /* The status text goes at the right of the key hints and is not drawn if it does not
+     * fit (tui_statusbar.c): at most 36 characters, so a short name and a short bar. */
+    for (i = 0; path[i] != '\0'; ++i) {
+        if (path[i] == '/')
+            name = path + i + 1;
+    }
+    for (i = 0; name[i] != '\0' && i < 12; ++i)
+        shown[i] = name[i];
+    shown[i] = '\0';
+    text[0] = '\0';
+    append(text, STATUS_CAP, shown);
+    append(text, STATUS_CAP, " [");
+    filled = (int)(done * (unsigned)bar / total);
+    for (i = 0; i < bar; ++i)
+        append(text, STATUS_CAP, i < filled ? "#" : ".");
+    append(text, STATUS_CAP, "] ");
+    append_uint(text, STATUS_CAP, done * 100u / total);
+    append(text, STATUS_CAP, "%");
+    status_set(progress_app, text);
+    tui_draw_pending(&progress_app->desktop);
+}
+
 int main(void)
 {
     /* Static: far bigger than the 8 KiB stack of the MiniCPU start-up code. */
@@ -954,6 +1168,8 @@ int main(void)
 
     if (!tui_init())
         return 1;
+    progress_app = &app;
+    ms_exec_set_progress(load_progress, MS_PROGRESS_MIN);
 
     tui_desktop_init(&app.desktop);
     tui_menubar_init(&app.menu_bar, menus, 3);

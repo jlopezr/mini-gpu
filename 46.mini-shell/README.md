@@ -45,6 +45,11 @@ una segunda lista, que empieza en la carpeta del panel izquierdo, y vuelve.
   UART); F5 fuerza otra lectura.
 - **Sitio:** en la placa el interior del panel es de 38×26 celdas; en Windows, el que dé
   la consola.
+- **Bienvenida:** en la raíz (al arrancar) no hay nada que previsualizar, y el panel enseña
+  el rótulo «MiniGPU» del logo (`1.isa/minigpu.png`), con sus colores, y lo que la máquina
+  dice de sí misma: versión del shell, número de prototipo (`SYSTEM_ID`), núcleos, RAM,
+  versión del MMIO y del monitor, dispositivos (`DEVICES`) y si hay PC. Solo lee el bloque
+  SYSTEM: el 45 no tiene el de la CPU, y leer un bloque ausente para el núcleo.
 - En Windows, `MS_PANELS=2` arranca con las dos listas (los guiones de prueba 1 a 10).
 
 | Tecla | |

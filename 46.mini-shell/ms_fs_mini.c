@@ -17,6 +17,26 @@ int ms_preview_default(void)
     return 1;
 }
 
+#define MMIO_WORD(address)  (*(volatile unsigned *)(address))
+#define SYSTEM_MAGIC        0x4D474155u    /* "MGAU": MMIO v2 */
+#define DEVICE_CPU          (1u << 9)
+#define DEVICE_GPU          (1u << 10)
+
+void ms_system_info(MsSystem *info)
+{
+    memset(info, 0, sizeof *info);
+    if (MMIO_WORD(0x80000000u) != SYSTEM_MAGIC)
+        return;
+    info->known = 1;
+    info->mmio_version = MMIO_WORD(0x80000004u);
+    info->system_id = MMIO_WORD(0x80000008u) & 0xffu;
+    info->devices = MMIO_WORD(0x8000000Cu);
+    info->mem_size = MMIO_WORD(0x80000014u);
+    info->monitor_version = MMIO_WORD(0x80000018u);
+    info->has_cpu = (info->devices & DEVICE_CPU) != 0;
+    info->has_gpu = (info->devices & DEVICE_GPU) != 0;
+}
+
 int ms_read_file(const char *path, unsigned char *buf, int max)
 {
     FILE *f;

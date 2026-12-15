@@ -14,4 +14,12 @@
 
 int ms_exec(const char *path, const char **error);
 
+/*
+ * Loading a big program takes a while (the 4.7 MB DOOM, seconds). If `fn` is set, ms_exec
+ * calls it with the bytes read so far and the total, at the start, every 64 KB and at the
+ * end, but only for files of at least `min_bytes`. The caller draws the bar.
+ */
+typedef void (*MsProgress)(const char *path, unsigned done, unsigned total);
+void ms_exec_set_progress(MsProgress fn, unsigned min_bytes);
+
 #endif

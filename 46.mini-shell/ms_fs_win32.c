@@ -37,6 +37,11 @@ int ms_pc_present(int rescan)
            (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
 }
 
+void ms_system_info(MsSystem *info)
+{
+    memset(info, 0, sizeof *info);   /* no MMIO on Windows */
+}
+
 int ms_preview_default(void)
 {
     const char *panels;

@@ -43,6 +43,26 @@ int ms_pc_present(int rescan);
 int ms_read_file(const char *path, unsigned char *buf, int max);
 
 /*
+ * What the machine says about itself: the SYSTEM block (mmio.md 5), the only one every
+ * prototype has. The CPU and GPU blocks (versions, warps) are not read: the 45 has no
+ * CPU block, and reading one that is not there stops the core. Which cores there are
+ * comes from DEVICES.
+ * `known` is 0 when there is no MMIO at all (Windows), and the rest is then zero.
+ */
+typedef struct MsSystem {
+    int known;
+    unsigned system_id;         /* the number of the prototype folder: 45 */
+    unsigned mmio_version;      /* major << 8 | minor */
+    unsigned monitor_version;   /* of the monitor protocol */
+    unsigned devices;           /* DEVICES bitmap, bit n as in mmio.md 5.4 */
+    unsigned long mem_size;     /* bytes of main memory */
+    int has_cpu;                /* DEVICES says so */
+    int has_gpu;
+} MsSystem;
+
+void ms_system_info(MsSystem *info);
+
+/*
  * 1 if the shell starts with the preview on the right, 0 with two lists of files.
  * Always 1 on the MiniCPU; on Windows MS_PANELS=2 asks for the two lists (the test
  * scenarios of the lists use it).

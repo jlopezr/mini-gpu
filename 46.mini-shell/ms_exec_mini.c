@@ -34,11 +34,19 @@
 #define CHUNK        4096
 
 static unsigned char chunk[CHUNK];
+static MsProgress progress_fn;
+static unsigned progress_min;
+
+void ms_exec_set_progress(MsProgress fn, unsigned min_bytes)
+{
+    progress_fn = fn;
+    progress_min = min_bytes;
+}
 
 int ms_exec(const char *path, const char **error)
 {
     FILE *f;
-    unsigned total, n, i, mem;
+    unsigned total, n, i, mem, size, tick;
     volatile unsigned *sled;
 
     mem = SYSID_MEM_SIZE;
@@ -51,6 +59,17 @@ int ms_exec(const char *path, const char **error)
         *error = "Cannot open the file";
         return -1;
     }
+    size = 0;
+    if (progress_fn != 0) {
+        if (fseek(f, 0, SEEK_END) == 0)
+            size = (unsigned)ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (size < progress_min)
+            size = 0;                        /* small: no bar */
+    }
+    if (size != 0)
+        progress_fn(path, 0, size);
+    tick = 0;
     total = 0;
     for (;;) {
         n = (unsigned)fread(chunk, 1, CHUNK, f);
@@ -63,8 +82,14 @@ int ms_exec(const char *path, const char **error)
         }
         memcpy((void *)total, chunk, n);
         total += n;
+        if (size != 0 && ++tick == 16) {     /* every 64 KB */
+            tick = 0;
+            progress_fn(path, total, size);
+        }
     }
     fclose(f);
+    if (size != 0)
+        progress_fn(path, total, size);
     if (total == 0) {
         *error = "Empty file";
         return -1;
