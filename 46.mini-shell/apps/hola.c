@@ -10,7 +10,8 @@
 #define VIDEO_FRAMES (*(volatile unsigned *)0x80200014)   /* 60 per second */
 #define WIDTH        80
 #define BANNER_ROW   14
-#define ATTR         0x4F00   /* white on red */
+/* The text RAM holds palette slots (color + 1; see v.tui/console_mini.c): red is slot 5. */
+#define ATTR         0x5F00   /* white on red */
 
 int main(void)
 {
