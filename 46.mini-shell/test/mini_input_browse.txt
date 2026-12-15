@@ -1,15 +1,18 @@
-# Entra en DOCS (primera fila de la raiz), baja a Zeta.txt y vuelve con Backspace:
-# la raiz con DOCS seleccionada. Despues, Tab y GAMES -> DOOM en el panel derecho.
+# Con /pc servido (sim-cpu --serial-fs test\pc) y la tarjeta test\sd en --sd-image.
+# La raiz tiene pc y sd. Entra en pc y en su carpeta JUEGOS; Backspace dos veces
+# vuelve a la raiz con pc seleccionado; despues, en el panel derecho (Tab), entra
+# en sd y en GAMES.
 # Un "frame" del simulador es una instruccion; el simulador va a ~200 K instr/s, asi
 # que las esperas son cortas: un listado y su repintado cuestan del orden de 1 M.
 @0 keyboard connect
-@8000000 key press ENTER
+@10000000 key press ENTER
 +4000000 key press DOWN
-+2000000 key press DOWN
-+2000000 key press DOWN
-+2000000 key press BACKSPACE
++2000000 key press ENTER
++4000000 key press BACKSPACE
++4000000 key press BACKSPACE
 +4000000 key press TAB
 +2000000 key press DOWN
 +2000000 key press ENTER
 +4000000 key press DOWN
++2000000 key press DOWN
 +2000000 key press ENTER

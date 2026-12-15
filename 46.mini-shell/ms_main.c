@@ -1,7 +1,9 @@
 /*
- * mini-shell: a Norton Commander-like file manager for the microSD. Two panels
- * list a directory each; Tab changes panel, Enter opens a directory, Backspace goes
- * up. For now it only looks: it does not copy, delete or run anything yet.
+ * mini-shell: a Norton Commander-like file manager. One tree, as in Unix: "/" holds
+ * the mount points "sd" (the microSD) and "pc" (a folder of the PC, when there is
+ * one). Two panels list a directory each; Tab changes panel, Enter opens a
+ * directory, Backspace goes up. For now it only looks: it does not copy, delete or
+ * run anything yet.
  *
  * Plain libc string functions only (the MiniCPU runtime has them); what it needs
  * from the file system is in ms_fs.h.
@@ -207,14 +209,44 @@ static void title_update(Panel *p)
     int skip;
 
     p->title[0] = '\0';
-    append(p->title, ROW_CAP, "SD:");
-    room = p->row_width - 4;
+    room = p->row_width - 1;
     length = (int)strlen(p->path);
     skip = length > room - 3 ? length - (room - 3) : 0;
     if (skip > 0)
         append(p->title, ROW_CAP, "...");
     append(p->title, ROW_CAP, p->path + skip);
     tui_invalidate(&p->window.control);
+}
+
+static int at_root(const Panel *p)
+{
+    return p->path[0] == '/' && p->path[1] == '\0';
+}
+
+/* Puts one directory in entries[n] and returns n + 1. */
+static int add_folder(Panel *p, int n, const char *name)
+{
+    p->entries[n].name[0] = '\0';
+    append(p->entries[n].name, MS_NAME_MAX, name);
+    p->entries[n].size = 0UL;
+    p->entries[n].is_dir = 1;
+    return n + 1;
+}
+
+/*
+ * "/" belongs to no volume: it is drawn here, with the mount points of the VFS. /sd
+ * is always there (the card may or may not answer when it is opened); /pc only if
+ * there is a PC to serve it.
+ */
+static int root_entries(Panel *p)
+{
+    int n;
+
+    p->skipped = 0;
+    n = add_folder(p, 0, "sd");
+    if (ms_pc_present(0))
+        n = add_folder(p, n, "pc");
+    return n;
 }
 
 /*
@@ -230,13 +262,16 @@ static void panel_load(Panel *p, const char *select_name)
     int width;
     const MsEntry *e;
 
-    n = ms_list_dir(p->path, p->entries, MAX_ENTRIES, &p->skipped);
+    if (at_root(p))
+        n = root_entries(p);
+    else
+        n = ms_list_dir(p->path, p->entries, MAX_ENTRIES, &p->skipped);
     p->failed = n < 0;
     p->count = n < 0 ? 0 : n;
     if (p->failed)
         p->skipped = 0;
 
-    p->has_up = !(p->path[0] == '/' && p->path[1] == '\0');
+    p->has_up = !at_root(p);
     sort_entries(p);
 
     n = p->count + p->has_up;
@@ -374,7 +409,7 @@ static void status_update(App *app)
     text[0] = '\0';
 
     if (p->failed) {
-        append(text, STATUS_CAP, "Cannot read the card");
+        append(text, STATUS_CAP, "Cannot read this folder");
     } else {
         v = tui_listbox_get_selected(&p->list);
         if (v >= 0) {
@@ -432,6 +467,10 @@ static void cmd_reload(void *context, int command)
 
     (void)command;
     p = active_panel((App *)context);
+
+    /* At the root, ask again whether a PC is there: it may have arrived since. */
+    if (at_root(p))
+        ms_pc_present(1);
 
     /* Keep the same row selected, if it is still there. */
     keep[0] = '\0';
@@ -552,7 +591,7 @@ static void build_screen(App *app)
     tui_window_set_flags(&app->about_window, TUI_WINDOW_FIXED | TUI_WINDOW_ACTIVE_DOUBLE);
     app->about_window.control.attr = TUI_ATTR(TUI_BLACK, TUI_LIGHTGRAY);
     tui_label_init(&app->about_title, 1, 1, "mini-shell");
-    tui_label_init(&app->about_line1, 1, 3, "A file manager for the MiniCPU microSD.");
+    tui_label_init(&app->about_line1, 1, 3, "A file manager for /sd and /pc.");
     tui_label_init(&app->about_line2, 1, 4, "TUI: v.tui    Files: FatFs, read-only");
     tui_label_init(&app->about_line3, 1, 6, "Tab panel  Enter open  Bksp up  F10 exit");
     tui_button_init(&app->about_ok, 17, 8, 8, "OK", CMD_ABOUT_OK);

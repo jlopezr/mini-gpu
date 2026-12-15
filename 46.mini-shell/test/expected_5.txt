@@ -1,16 +1,16 @@
   File  Help
-## SD:/ ################################## SD:/ ################################
-#DOCS                             <DIR>##DOCS                             <DIR>#
-#GAMES                            <DIR>##GAMES                            <DIR>#
-#HOLA.TXT                             8##HOLA.TXT                             8#
-#readme with a long name th~       1234##readme with a long name th~       1234#
+## / ##################################### / ###################################
+#pc                               <DIR>##pc                               <DIR>#
+#sd                               <DIR>##sd                               <DIR>#
+#                                      ##                                      #
+#                                      ##                                      #
 #                                      ##                                      #
 #                                      ##                                      #
 #                 ################## About ###################                 #
 #                 #                                          #                 #
 #                 # mini-shell                               #                 #
 #                 #                                          #                 #
-#                 # A file manager for the MiniCPU microSD.  #                 #
+#                 # A file manager for /sd and /pc.          #                 #
 #                 # TUI: v.tui    Files: FatFs, read-only    #                 #
 #                 #                                          #                 #
 #                 # Tab panel  Enter open  Bksp up  F10 exit #                 #
@@ -27,4 +27,4 @@
 #                                      ##                                      #
 #                                      ##                                      #
 ################################################################################
- F1 Help  F5 Reload  F10 Exit                                       DOCS  <DIR>
+ F1 Help  F5 Reload  F10 Exit                                         pc  <DIR>

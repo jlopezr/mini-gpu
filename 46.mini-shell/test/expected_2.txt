@@ -1,9 +1,9 @@
   File  Help
-## SD:/DOCS ############################## SD:/ ################################
-#..                               <DIR>##DOCS                             <DIR>#
-#alpha.txt                            1##GAMES                            <DIR>#
-#NOTES.TXT                           70##HOLA.TXT                             8#
-#Zeta.txt                             1##readme with a long name th~       1234#
+## /sd/DOCS ############################## / ###################################
+#..                               <DIR>##pc                               <DIR>#
+#alpha.txt                            1##sd                               <DIR>#
+#NOTES.TXT                           70##                                      #
+#Zeta.txt                             1##                                      #
 #                                      ##                                      #
 #                                      ##                                      #
 #                                      ##                                      #

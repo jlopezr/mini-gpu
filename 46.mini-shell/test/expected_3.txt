@@ -1,9 +1,9 @@
   File  Help
-## SD:/ ################################## SD:/ ################################
-#DOCS                             <DIR>##DOCS                             <DIR>#
-#GAMES                            <DIR>##GAMES                            <DIR>#
-#HOLA.TXT                             8##HOLA.TXT                             8#
-#readme with a long name th~       1234##readme with a long name th~       1234#
+## / ##################################### / ###################################
+#pc                               <DIR>##pc                               <DIR>#
+#sd                               <DIR>##sd                               <DIR>#
+#                                      ##                                      #
+#                                      ##                                      #
 #                                      ##                                      #
 #                                      ##                                      #
 #                                      ##                                      #
@@ -27,4 +27,4 @@
 #                                      ##                                      #
 #                                      ##                                      #
 ################################################################################
- F1 Help  F5 Reload  F10 Exit                                      GAMES  <DIR>
+ F1 Help  F5 Reload  F10 Exit                                         sd  <DIR>

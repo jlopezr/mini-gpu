@@ -1,6 +1,6 @@
 /*
  * A console backend with the keys written down, for running mini-shell without a
- * terminal: it feeds the keys of a scenario (MS_SCENARIO=1..6), and when they run
+ * terminal: it feeds the keys of a scenario (MS_SCENARIO=1..8), and when they run
  * out it prints the screen and exits. The scenarios depend on the card in test\sd.
  */
 #include <stdio.h>
@@ -21,50 +21,57 @@ static int key_pos;
 #define B  TUI_KEY_BACKSPACE
 #define T  TUI_KEY_TAB
 
-/* Nothing typed: both panels at the root. */
+/* Nothing typed: both panels at the root, with sd and pc. */
 static const int scenario1[] = { TUI_KEY_NONE };
 
-/* Enter on DOCS (the first row), then down to the last file of it. */
-static const int scenario2[] = { E, D, D, D };
+/* Into sd (second row of the root), into DOCS (below the ".." row), then down to the
+   last file of it. */
+static const int scenario2[] = { D, E, D, E, D, D, D };
 
-/* Into GAMES, into DOOM, then Backspace twice: the root again, GAMES selected. */
-static const int scenario3[] = { D, E, D, E, B, B };
+/* sd, GAMES, DOOM, then Backspace three times: the root again, with sd selected. */
+static const int scenario3[] = { D, E, D, D, E, D, E, B, B, B };
 
-/* Tab to the right panel and open DOCS there only. */
-static const int scenario4[] = { T, E };
+/* Tab to the right panel and open sd, then DOCS there only. */
+static const int scenario4[] = { T, D, E, D, E };
 
 /* F1 opens the About window. */
 static const int scenario5[] = { TUI_KEY_F1 };
 
-/* F1, then Esc: the window is gone and the list answers again (Enter on DOCS). */
+/* F1, then Esc: the window is gone and the list answers again (Enter on pc). */
 static const int scenario6[] = { TUI_KEY_F1, TUI_KEY_ESCAPE, E };
+
+/* Into pc, into its JUEGOS folder. */
+static const int scenario7[] = { E, D, E };
+
+/* The same as 1 but without a PC (run_scenarios.ps1 clears MS_PC_ROOT): only sd. */
+static const int scenario8[] = { TUI_KEY_NONE };
 
 int tui_console_init(void)
 {
     const char *s;
     int n;
 
+    static const int *const table[] = {
+        scenario1, scenario2, scenario3, scenario4,
+        scenario5, scenario6, scenario7, scenario8
+    };
+    static const int lengths[] = {
+        (int)(sizeof(scenario1) / sizeof(scenario1[0])),
+        (int)(sizeof(scenario2) / sizeof(scenario2[0])),
+        (int)(sizeof(scenario3) / sizeof(scenario3[0])),
+        (int)(sizeof(scenario4) / sizeof(scenario4[0])),
+        (int)(sizeof(scenario5) / sizeof(scenario5[0])),
+        (int)(sizeof(scenario6) / sizeof(scenario6[0])),
+        (int)(sizeof(scenario7) / sizeof(scenario7[0])),
+        (int)(sizeof(scenario8) / sizeof(scenario8[0]))
+    };
+
     s = getenv("MS_SCENARIO");
     n = s != 0 ? atoi(s) : 1;
-    if (n == 6) {
-        keys = scenario6;
-        key_count = (int)(sizeof(scenario6) / sizeof(scenario6[0]));
-    } else if (n == 5) {
-        keys = scenario5;
-        key_count = (int)(sizeof(scenario5) / sizeof(scenario5[0]));
-    } else if (n == 4) {
-        keys = scenario4;
-        key_count = (int)(sizeof(scenario4) / sizeof(scenario4[0]));
-    } else if (n == 3) {
-        keys = scenario3;
-        key_count = (int)(sizeof(scenario3) / sizeof(scenario3[0]));
-    } else if (n == 2) {
-        keys = scenario2;
-        key_count = (int)(sizeof(scenario2) / sizeof(scenario2[0]));
-    } else {
-        keys = scenario1;
-        key_count = (int)(sizeof(scenario1) / sizeof(scenario1[0]));
-    }
+    if (n < 1 || n > 8)
+        n = 1;
+    keys = table[n - 1];
+    key_count = lengths[n - 1];
     return 1;
 }
 
