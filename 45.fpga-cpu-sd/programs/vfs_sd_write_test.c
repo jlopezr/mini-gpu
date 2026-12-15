@@ -1,16 +1,18 @@
 /* Prueba de la escritura en /sd. Hay que compilarlo con -D VFS_SD_WRITABLE=1
- * (sin eso /sd es de solo lectura y falla en el paso 1).
+ * (sin eso /sd es de solo lectura y falla en el paso 2).
  *
- * La tarjeta necesita HOLA.TXT ("hola SD\n"). El programa crea NUEVO.TXT (700
- * bytes) y una carpeta con un fichero que renombra, amplia y borra. Al terminar
- * queda NUEVO.TXT en la tarjeta y nada mas de lo suyo: con --sd-output se puede
- * mirar despues (por ejemplo con el mini-shell, 46) que la escritura llego a la
- * imagen y no solo a la cache de FatFs.
+ * No depende de lo que haya en la tarjeta: trabaja en la carpeta /sd/WTEST (la crea,
+ * y si quedo de otra vez, la deja limpia) y no toca nada de fuera. Al terminar queda
+ * /sd/WTEST/NUEVO.TXT (700 bytes) a proposito: con --sd-output, o en la placa con el
+ * mini-shell (46), se puede ver despues que la escritura llego a la tarjeta y no solo
+ * a la cache de FatFs.
  * main devuelve 0 si todo va bien, o el numero del paso que falla.
  */
 #include <dirent.h>
 #include <stdio.h>
 #include <string.h>
+
+#define W "/sd/WTEST"
 
 static unsigned char data[700];
 
@@ -43,65 +45,78 @@ static int holds(const char *path, const char *expected, int length) {
     return good;
 }
 
+/* Crea el fichero con esos bytes. 1 si bien. */
+static int put(const char *path, const char *text, int length) {
+    FILE *file = fopen(path, "w");
+    int good;
+
+    if (!file) return 0;
+    good = fwrite(text, 1, length, file) == (size_t)length;
+    return fclose(file) == 0 && good;
+}
+
 int main(void) {
     FILE *file;
     int i;
 
     printf("empieza\n");
-    if (!holds("/sd/HOLA.TXT", "hola SD\n", 8)) return 1;
+
+    /* Limpia lo de otra vez (aqui los fallos no importan) y empieza. */
+    remove(W "/NUEVO.TXT");
+    remove(W "/TEMP.TXT");
+    remove(W "/SUB/B.TXT");
+    remove(W "/SUB");
+    remove(W);
+    if (mkdir(W) != 0) return 1;
+    if (mkdir(W) == 0) return 2;                             /* ya existe */
+    if (look("/sd", "WTEST") != DT_DIR) return 3;
+    if (look(W, 0) != 0) return 4;
 
     /* Crear, escribir, releer. */
     for (i = 0; i < 700; i++) data[i] = (unsigned char)(i * 3 + 1);
-    file = fopen("/sd/NUEVO.TXT", "wb");
-    if (!file) return 2;
-    if (fwrite(data, 1, 700, file) != 700) return 3;
-    if (ftell(file) != 700) return 4;
-    if (fclose(file) != 0) return 5;
-    if (look("/sd", "NUEVO.TXT") != DT_REG) return 6;
+    file = fopen(W "/NUEVO.TXT", "wb");
+    if (!file) return 5;
+    if (fwrite(data, 1, 700, file) != 700) return 6;
+    if (ftell(file) != 700) return 7;
+    if (fclose(file) != 0) return 8;
+    if (look(W, "NUEVO.TXT") != DT_REG) return 9;
     memset(data, 0, sizeof data);
-    file = fopen("/sd/NUEVO.TXT", "rb");
-    if (!file) return 7;
-    if (fread(data, 1, sizeof data, file) != 700) return 8;
+    file = fopen(W "/NUEVO.TXT", "rb");
+    if (!file) return 10;
+    if (fread(data, 1, sizeof data, file) != 700) return 11;
     for (i = 0; i < 700; i++)
-        if (data[i] != (unsigned char)(i * 3 + 1)) return 9;
-    if (fseek(file, 0, SEEK_END) != 0 || ftell(file) != 700) return 10;
+        if (data[i] != (unsigned char)(i * 3 + 1)) return 12;
+    if (fseek(file, 0, SEEK_END) != 0 || ftell(file) != 700) return 13;
     fclose(file);
 
     /* "w" trunca lo que habia. */
-    file = fopen("/sd/TEMP.TXT", "w");
-    if (!file || fwrite("largo largo", 1, 11, file) != 11) return 11;
-    fclose(file);
-    file = fopen("/sd/TEMP.TXT", "w");
-    if (!file || fwrite("corto", 1, 5, file) != 5) return 12;
-    fclose(file);
-    if (!holds("/sd/TEMP.TXT", "corto", 5)) return 13;
+    if (!put(W "/TEMP.TXT", "largo largo", 11)) return 14;
+    if (!put(W "/TEMP.TXT", "corto", 5)) return 15;
+    if (!holds(W "/TEMP.TXT", "corto", 5)) return 16;
 
     /* Carpetas: crear, meter un fichero, renombrar, ampliar, borrar. */
-    if (mkdir("/sd/CARPETA") != 0) return 14;
-    if (mkdir("/sd/CARPETA") == 0) return 15;                /* ya existe */
-    if (look("/sd", "CARPETA") != DT_DIR) return 16;
-    if (look("/sd/CARPETA", 0) != 0) return 17;
-    file = fopen("/sd/CARPETA/A.TXT", "w");
-    if (!file || fwrite("abc", 1, 3, file) != 3) return 18;
+    if (mkdir(W "/SUB") != 0) return 17;
+    if (look(W, "SUB") != DT_DIR) return 18;
+    if (look(W "/SUB", 0) != 0) return 19;
+    if (!put(W "/SUB/A.TXT", "abc", 3)) return 20;
+    if (remove(W "/SUB") == 0) return 21;                    /* no esta vacia */
+    if (rename(W "/SUB/A.TXT", W "/SUB/B.TXT") != 0) return 22;
+    if (look(W "/SUB", "B.TXT") != DT_REG) return 23;
+    if (look(W "/SUB", "A.TXT") != 0) return 24;
+    file = fopen(W "/SUB/B.TXT", "a");
+    if (!file || fwrite("def", 1, 3, file) != 3) return 25;
     fclose(file);
-    if (remove("/sd/CARPETA") == 0) return 19;               /* no esta vacia */
-    if (rename("/sd/CARPETA/A.TXT", "/sd/CARPETA/B.TXT") != 0) return 20;
-    if (look("/sd/CARPETA", "B.TXT") != DT_REG) return 21;
-    if (look("/sd/CARPETA", "A.TXT") != 0) return 22;
-    file = fopen("/sd/CARPETA/B.TXT", "a");
-    if (!file || fwrite("def", 1, 3, file) != 3) return 23;
-    fclose(file);
-    if (!holds("/sd/CARPETA/B.TXT", "abcdef", 6)) return 24;
-    if (rename("/sd/CARPETA/B.TXT", "/sd/HOLA.TXT") == 0) return 25;   /* existe */
-    if (remove("/sd/CARPETA/B.TXT") != 0) return 26;
-    if (remove("/sd/CARPETA") != 0) return 27;
-    if (look("/sd", "CARPETA") != 0) return 28;
-    if (remove("/sd/TEMP.TXT") != 0) return 29;
-    if (remove("/sd/NOESTA.TXT") == 0) return 30;
+    if (!holds(W "/SUB/B.TXT", "abcdef", 6)) return 26;
+    if (rename(W "/SUB/B.TXT", W "/TEMP.TXT") == 0) return 27;   /* ya existe */
+    if (!holds(W "/TEMP.TXT", "corto", 5)) return 28;            /* intacto */
+    if (remove(W "/SUB/B.TXT") != 0) return 29;
+    if (remove(W "/SUB") != 0) return 30;
+    if (look(W, "SUB") != 0) return 31;
+    if (remove(W "/TEMP.TXT") != 0) return 32;
+    if (remove(W "/NOESTA.TXT") == 0) return 33;
 
-    /* Lo que ya estaba sigue ahi. */
-    if (!holds("/sd/HOLA.TXT", "hola SD\n", 8)) return 31;
-    if (look("/sd", 0) != 2) return 32;                      /* HOLA y NUEVO */
+    /* Solo queda NUEVO.TXT. */
+    if (look(W, 0) != 1 || look(W, "NUEVO.TXT") != DT_REG) return 34;
     printf("fin\n");
     return 0;
 }

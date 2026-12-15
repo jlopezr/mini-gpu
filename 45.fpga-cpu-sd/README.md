@@ -128,10 +128,16 @@ Entonces FatFs deja de ser `FF_FS_READONLY` y `/sd` admite `fopen` con `"w"` y `
 destino que existe). Sin la constante ese código ni se compila (unos 8,5 KB menos) y
 esas funciones fallan. `mini-cc -D` la pasa a todas las unidades, y la tienen que ver todas.
 
-Probado **solo en el simulador** con [`programs/vfs_sd_write_test.c`](programs/vfs_sd_write_test.c):
-`--sd-image` con `HOLA.TXT` y `--sd-output` para ver cómo queda (`NUEVO.TXT`, 700 bytes,
-sobrevive: se comprobó abriendo la imagen de salida con el mini-shell, 46). En la placa,
-no: una escritura mal hecha puede estropear la tarjeta, así que con una que no importe.
+Probado con [`programs/vfs_sd_write_test.c`](programs/vfs_sd_write_test.c) (34 pasos, devuelve 0
+o el que falla), que trabaja solo en `/sd/WTEST` y deja ahí `NUEVO.TXT` (700 bytes):
+
+- Simulador: `--sd-image` y `--sd-output` para ver cómo queda la imagen.
+- **Placa (2026-12-15)**, con una microSD de macOS sin nada que conservar: los 34 pasos pasan
+  (`R1 = 0` con la CPU parada) y, tras recargar el mini-shell (46), que monta la tarjeta de
+  nuevo, `SD:/WTEST` muestra `NUEVO.TXT 700`: lo escrito está en la tarjeta, no solo en la
+  caché de FatFs.
+
+Una escritura mal hecha puede estropear la tarjeta, así que con una que no importe.
 ## Simulador
 
 `--sd-image FICHERO` pone una microSD simulada ([`tools/sim_sd.py`](../tools/sim_sd.py))
