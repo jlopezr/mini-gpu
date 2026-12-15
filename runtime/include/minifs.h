@@ -17,4 +17,7 @@ int fs_mount(const char *point, const char *target);
 /* 1 si hay alguien en el PC sirviendo ficheros. La primera vez pregunta. */
 int fs_host_present(void);
 
+/* Igual, pero vuelve a preguntar aunque ya se haya decidido que no hay nadie. */
+int fs_host_rescan(void);
+
 #endif

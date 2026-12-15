@@ -102,6 +102,13 @@ int fs_host_present(void) {
     return presence > 0;
 }
 
+/* Como fs_host_present, pero vuelve a preguntar aunque ya se hubiera decidido (el
+ * PC puede haber llegado despues). Tarda lo del saludo si nadie contesta. */
+int fs_host_rescan(void) {
+    presence = 0;
+    return fs_host_present();
+}
+
 static int pc_open(int slot, const char *path, const char *mode) {
     unsigned char answer[5];
     unsigned length = 0;
