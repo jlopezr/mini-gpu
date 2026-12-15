@@ -10,6 +10,24 @@
 #define AUDIO_WRITE     (*(volatile uint32_t *)(AUDIO_BASE + 0x14u))
 #define AUDIO_READ      (*(volatile uint32_t *)(AUDIO_BASE + 0x18u))
 
+/* Salir con cualquier tecla. INPUT es opcional (SYSTEM.DEVICES bit 11): leerlo
+ * en un sistema que no lo tiene para la CPU. Cada evento leido se consume. */
+#define SYS_DEVICES    (*(volatile uint32_t *)0x8000000cu)
+#define DEV_INPUT      (1u << 11)
+#define IN_EVENT       (*(volatile uint32_t *)0x80600000u)
+#define IN_STATUS      (*(volatile uint32_t *)0x80600004u)
+
+static int key_pressed(void) {
+    uint32_t event;
+
+    if ((SYS_DEVICES & DEV_INPUT) == 0u) return 0;
+    while ((IN_STATUS & 0xffffu) != 0u) {
+        event = IN_EVENT;
+        if ((event & 0xffu) != 0u && (event & 0x100u) != 0u) return 1;
+    }
+    return 0;
+}
+
 #ifndef MOD_SAMPLE_RATE
 #define MOD_SAMPLE_RATE 48000u
 #endif
@@ -58,6 +76,10 @@ int main(void) {
     AUDIO_CTRL = 1u;
 
     for (;;) {
+        if (key_pressed()) {
+            AUDIO_CTRL = 0u;
+            return 0;
+        }
         read_cursor = AUDIO_READ;
         free_frames = RING_FRAMES - (write_cursor - read_cursor);
         if (free_frames < BLOCK_FRAMES) continue;
