@@ -260,6 +260,25 @@ def basic():
     return c
 
 
+def axelf():
+    """AXELF: two beamed eighth notes on a dark blue tile, with level bars under them."""
+    c = Canvas()
+    c.rect(2, 3, 29, 28, GRAY)
+    c.frame(2, 3, 29, 28, BLACK)
+    c.rect(4, 5, 27, 26, NAVY)
+    c.frame(4, 5, 27, 26, BLACK)
+    c.rect(11, 8, 12, 17, YELLOW)                      # the stems
+    c.rect(21, 8, 22, 17, YELLOW)
+    c.rect(11, 8, 22, 10, YELLOW)                      # the beam
+    for hx in (8, 18):                                 # the heads
+        c.rect(hx, 16, hx + 3, 19, WHITE)
+        for dx, dy in ((0, 16), (3, 16), (0, 19), (3, 19)):
+            c.set(hx + dx, dy, NAVY)
+    for n, h in enumerate((1, 3, 2, 3, 1, 2)):         # the level bars
+        x = 7 + n * 3
+        c.rect(x, 24 - h, x + 1, 24, LIME if h < 3 else AQUA)
+    return c
+
 ICONS = [("FOLDER", folder), ("APP", application), ("SDCARD", sdcard),
          ("TEXT", document), ("GAME", game), ("CHIP", chip),
          ("PC", computer), ("APPS", apps_folder), ("DEMOS", demos_folder),
@@ -322,6 +341,12 @@ def main():
         with open(os.path.join(HERE, name + ".ICO"), "wb") as f:
             f.write(data)
         out.append(c_array(name, data))
+    # Icons of programs that the icon viewer does not show: only the .ICO file.
+    for name, draw in (("AXELF", axelf),):
+        c = draw()
+        canvases.append(c)
+        with open(os.path.join(HERE, name + ".ICO"), "wb") as f:
+            f.write(to_ico(c))
     out.append("#define ICON_COUNT %d\n" % len(ICONS))
     out.append("static const unsigned char *const icon_data[ICON_COUNT] = { %s };\n" %
                ", ".join("icon_" + n.lower() for n, _ in ICONS))
@@ -340,7 +365,7 @@ def main():
         f.write("\n".join(built))
 
     # A program has its icon in a hidden file next to it, ".NAME.ICO" for NAME.APP.
-    for name, folder_name, hidden in (("BASIC", "apps", ".BASIC.ICO"),):
+    for name, folder_name, hidden in (("BASIC", "apps", ".BASIC.ICO"), ("AXELF", "demos", ".AXELF.ICO")):
         target = os.path.join(root, "pc", folder_name)
         os.makedirs(target, exist_ok=True)
         with open(os.path.join(target, hidden), "wb") as f:
