@@ -1,0 +1,86 @@
+/*
+ * MiniCPU: load a program at address 0 and jump to it.
+ *
+ * The shell lives in the last MB of RAM (0x01F00000, see README.md), so the programs
+ * keep being built for address 0 as always. What has to be right is what the CPU sees
+ * after we copy the program there:
+ *
+ *   - STORE data. The data port combines writes in a 16-byte buffer that reaches the
+ *     SDRAM later. Any MMIO access makes it drain first (cpu_dmem_adapter.v), so one
+ *     read of a system register after the last store is the fence. Without it the
+ *     first instruction fetches could see the memory from before.
+ *
+ *   - The instruction cache. 512 lines of 16 bytes, direct mapped, 8 KB. It is only
+ *     invalidated by reset or by the CPU halting (instruction_buffer.v), never by a
+ *     STORE: a line of the previous program at the same address would run as if it were
+ *     the new one. There is no instruction for it, so we replace every line: a sled of
+ *     2048 instructions (8 KB, aligned to 8 KB) that only returns at the end. Its tag is
+ *     the same in all 512 lines and different from the program's (it is out of the way,
+ *     just under the shell), so after it nothing of the old program is left.
+ *     (A one-line RTL change to invalidate it on ROPWAIT INV would make this sled
+ *     unnecessary.)
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "ms_exec.h"
+
+#define SLED_BYTES   8192u
+#define SLED_ADDRESS 0x01EFE000u            /* 8 KB aligned, just below the shell */
+#define LOAD_LIMIT   SLED_ADDRESS           /* a program must fit under the sled */
+#define MIN_MEMORY   0x02000000u            /* the shell is in the last MB of 32 MiB */
+#define SYSID_MEM_SIZE (*(volatile unsigned *)0x80000014u)
+#define JR_R31       0xB81F0000u            /* what `JR R31` assembles to */
+#define CHUNK        4096
+
+static unsigned char chunk[CHUNK];
+
+int ms_exec(const char *path, const char **error)
+{
+    FILE *f;
+    unsigned total, n, i, mem;
+    volatile unsigned *sled;
+
+    mem = SYSID_MEM_SIZE;
+    if (mem < MIN_MEMORY) {
+        *error = "Not enough RAM to run programs";
+        return -1;
+    }
+    f = fopen(path, "rb");
+    if (f == 0) {
+        *error = "Cannot open the file";
+        return -1;
+    }
+    total = 0;
+    for (;;) {
+        n = (unsigned)fread(chunk, 1, CHUNK, f);
+        if (n == 0)
+            break;
+        if (total + n > LOAD_LIMIT) {
+            fclose(f);
+            *error = "Program too big";
+            return -1;
+        }
+        memcpy((void *)total, chunk, n);
+        total += n;
+    }
+    fclose(f);
+    if (total == 0) {
+        *error = "Empty file";
+        return -1;
+    }
+
+    sled = (volatile unsigned *)SLED_ADDRESS;
+    for (i = 0; i < SLED_BYTES / 4 - 1; ++i)
+        sled[i] = 0;                         /* NOP */
+    sled[SLED_BYTES / 4 - 1] = JR_R31;
+
+    /* Fence: drains the write buffer; the value is used so the read is not dropped. */
+    if (SYSID_MEM_SIZE != mem) {
+        *error = "Memory size changed?";
+        return -1;
+    }
+    ((void (*)(void))SLED_ADDRESS)();        /* replaces the cached instructions */
+    ((void (*)(void))0)();                   /* the program; crt0 brings us back */
+    return 0;
+}

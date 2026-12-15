@@ -1,6 +1,6 @@
 /*
  * A console backend with the keys written down, for running mini-shell without a
- * terminal: it feeds the keys of a scenario (MS_SCENARIO=1..8), and when they run
+ * terminal: it feeds the keys of a scenario (MS_SCENARIO=1..10), and when they run
  * out it prints the screen and exits. The scenarios depend on the card in test\sd.
  */
 #include <stdio.h>
@@ -46,6 +46,12 @@ static const int scenario7[] = { E, D, E };
 /* The same as 1 but without a PC (run_scenarios.ps1 clears MS_PC_ROOT): only sd. */
 static const int scenario8[] = { TUI_KEY_NONE };
 
+/* Enter on TETRIS.APP in pc/JUEGOS: the program cannot run on Windows. */
+static const int scenario9[] = { E, D, E, D, E };
+
+/* Enter on PCFILE.TXT: no action for that type. */
+static const int scenario10[] = { E, D, D, E };
+
 int tui_console_init(void)
 {
     const char *s;
@@ -53,7 +59,7 @@ int tui_console_init(void)
 
     static const int *const table[] = {
         scenario1, scenario2, scenario3, scenario4,
-        scenario5, scenario6, scenario7, scenario8
+        scenario5, scenario6, scenario7, scenario8, scenario9, scenario10
     };
     static const int lengths[] = {
         (int)(sizeof(scenario1) / sizeof(scenario1[0])),
@@ -63,12 +69,14 @@ int tui_console_init(void)
         (int)(sizeof(scenario5) / sizeof(scenario5[0])),
         (int)(sizeof(scenario6) / sizeof(scenario6[0])),
         (int)(sizeof(scenario7) / sizeof(scenario7[0])),
-        (int)(sizeof(scenario8) / sizeof(scenario8[0]))
+        (int)(sizeof(scenario8) / sizeof(scenario8[0])),
+        (int)(sizeof(scenario9) / sizeof(scenario9[0])),
+        (int)(sizeof(scenario10) / sizeof(scenario10[0]))
     };
 
     s = getenv("MS_SCENARIO");
     n = s != 0 ? atoi(s) : 1;
-    if (n < 1 || n > 8)
+    if (n < 1 || n > 10)
         n = 1;
     keys = table[n - 1];
     key_count = lengths[n - 1];

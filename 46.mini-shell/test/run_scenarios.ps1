@@ -13,7 +13,7 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $env:MS_SD_ROOT = Join-Path $here 'sd'
 $failed = 0
 
-foreach ($n in 1..8) {
+foreach ($n in 1..10) {
     $env:MS_SCENARIO = "$n"
     if ($n -eq 8) { Remove-Item Env:MS_PC_ROOT -ErrorAction SilentlyContinue }
     else { $env:MS_PC_ROOT = Join-Path $here 'pc' }

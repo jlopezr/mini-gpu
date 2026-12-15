@@ -14,6 +14,7 @@
 #include "../v.tui/tui.h"
 #include "../v.tui/console.h"
 #include "ms_fs.h"
+#include "ms_exec.h"
 
 #define MAX_ENTRIES 256
 #define VIEW_MAX    (MAX_ENTRIES + 1)   /* the entries and the ".." row */
@@ -78,6 +79,7 @@ typedef struct App {
     int about_open;
 
     char status[STATUS_CAP];
+    const char *notice;         /* a message that stays in the status bar until the next event */
 } App;
 
 /*
@@ -322,28 +324,80 @@ static void panel_up(Panel *p)
     panel_load(p, came_from);
 }
 
-/* Enter on the selected row: ".." and directories open, files do nothing yet. */
-static void panel_open(Panel *p)
+/*
+ * What Enter does with a file depends on its type: the extension picks the action.
+ * Only programs for now; a .BAS or a .FTH would add a line here. An action returns
+ * only when it fails, with the reason in *error (ms_exec.h).
+ */
+typedef int (*OpenAction)(const char *path, const char **error);
+
+typedef struct {
+    const char *extension;      /* upper case, with the dot */
+    OpenAction  action;
+} Opener;
+
+static const Opener openers[] = {
+    { ".APP", ms_exec },
+};
+
+static OpenAction opener_for(const char *name)
+{
+    int len = (int)strlen(name);
+    int i, k, ext_len;
+
+    for (i = 0; i < (int)(sizeof(openers) / sizeof(openers[0])); ++i) {
+        ext_len = (int)strlen(openers[i].extension);
+        if (len <= ext_len)
+            continue;
+        for (k = 0; k < ext_len; ++k) {
+            if (toupper((unsigned char)name[len - ext_len + k]) != openers[i].extension[k])
+                break;
+        }
+        if (k == ext_len)
+            return openers[i].action;
+    }
+    return 0;
+}
+
+/* Enter on the selected row: ".." and directories open, a file runs its action.
+ * Returns a message when a file could not be opened, otherwise 0. */
+static const char *panel_open(Panel *p)
 {
     const MsEntry *e;
+    OpenAction action;
+    const char *error;
+    char full[PATH_CAP + MS_NAME_MAX + 2];
     int v;
 
     v = tui_listbox_get_selected(&p->list);
     if (v < 0)
-        return;
+        return 0;
     e = panel_entry(p, v);
     if (e == 0) {
         panel_up(p);
-        return;
+        return 0;
     }
-    if (!e->is_dir)
-        return;
+    if (!e->is_dir) {
+        action = opener_for(e->name);
+        if (action == 0)
+            return "No action for this file type";
+        full[0] = '\0';
+        append(full, sizeof(full), p->path);
+        if (p->path[1] != '\0')
+            append(full, sizeof(full), "/");
+        append(full, sizeof(full), e->name);
+        error = 0;
+        if (action(full, &error) != 0 && error != 0)
+            return error;
+        return "Could not open the file";
+    }
     if ((int)strlen(p->path) + 1 + (int)strlen(e->name) >= PATH_CAP)
-        return;
+        return 0;
     if (p->path[1] != '\0')
         append(p->path, PATH_CAP, "/");
     append(p->path, PATH_CAP, e->name);
     panel_load(p, 0);
+    return 0;
 }
 
 static void panel_init(Panel *p, int width, int row_width, const char *path)
@@ -405,6 +459,10 @@ static void status_update(App *app)
     const MsEntry *e;
     int v;
 
+    if (app->notice != 0) {
+        status_set(app, app->notice);
+        return;
+    }
     p = active_panel(app);
     text[0] = '\0';
 
@@ -448,8 +506,12 @@ static void status_update(App *app)
 
 static void cmd_open(void *context, int command)
 {
+    App *app = (App *)context;
+    const char *message;
+
     (void)command;
-    panel_open(active_panel((App *)context));
+    message = panel_open(active_panel(app));
+    app->notice = message;
 }
 
 static void cmd_up(void *context, int command)
@@ -626,6 +688,7 @@ int main(void)
     panel_load(&app.right, 0);
 
     app.running = 1;
+    app.notice = 0;
     tui_desktop_set_focus(&app.desktop, &app.left.list.control);
 
     while (app.running) {
@@ -634,6 +697,7 @@ int main(void)
 
         if (!tui_read_event(&event))
             continue;
+        app.notice = 0;
 
         focus = tui_desktop_get_focus(&app.desktop);
         if (event.type == TUI_EV_KEY &&

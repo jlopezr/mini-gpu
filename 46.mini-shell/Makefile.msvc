@@ -19,7 +19,7 @@ TUI_SRC = $(TUI)\tui.c $(TUI)\tui_window.c $(TUI)\tui_button.c $(TUI)\tui_label.
 	$(TUI)\tui_editor.c
 
 BACKEND_SRC = $(TUI)\console_vt_win32.c $(TUI)\console_dirty.c
-APP_SRC = ms_main.c ms_fs_win32.c
+APP_SRC = ms_main.c ms_fs_win32.c ms_exec_win32.c
 
 all: $(TARGET)
 
@@ -55,7 +55,7 @@ RUNTIME_SRC = $(RT)\src\vfs.c $(RT)\src\vfs_sd.c $(RT)\src\sd.c $(RT)\fatfs\disk
 	$(RT)\fatfs\ff.c $(RT)\fatfs\ffunicode.c $(RT)\src\stdio.c $(RT)\src\string.c \
 	$(RT)\src\vfs_pc.c $(RT)\src\vfs_dcache.inc
 
-$(MINI_BIN): ms_unity_mini.c ms_main.c ms_fs_mini.c ms_fs.h $(TUI_SRC) $(TUI)\console_mini.c
+$(MINI_BIN): ms_unity_mini.c ms_main.c ms_fs_mini.c ms_exec_mini.c ms_exec.h ms_fs.h $(TUI_SRC) $(TUI)\console_mini.c
 	@if not exist _build mkdir _build
 	$(PS) $(TOOLS)\mini-cc.ps1 ms_unity_mini.c $(RUNTIME_SRC) -D MINI_STDIO_FS -D CRT_SHELL --base 0x01F00000 -o $(MINI_BIN)
 
