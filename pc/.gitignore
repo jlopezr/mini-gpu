@@ -1,0 +1,5 @@
+# The programs are built, not versioned: pc\sync.ps1 regenerates them.
+*.app
+*.APP
+*.bin
+*.hex

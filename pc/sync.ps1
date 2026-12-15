@@ -1,0 +1,13 @@
+# Fills this folder (the one you serve as /pc) with the programs that can run on the 45.
+# Needs the MSVC environment of 32 bits (see 46.mini-shell\Makefile.msvc), like mini-cc.
+#   .\pc\sync.ps1
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$cc = Join-Path $root 'tools\mini-cc.ps1'
+$out = Join-Path $PSScriptRoot 'demos'
+New-Item -ItemType Directory -Force $out | Out-Null
+foreach ($src in Get-ChildItem (Join-Path $root '46.mini-shell\apps') -Filter *.c) {
+    $name = $src.BaseName.ToUpper() + '.APP'
+    & $cc $src.FullName -o (Join-Path $out $name)
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+}
