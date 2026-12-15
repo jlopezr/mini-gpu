@@ -124,6 +124,71 @@ class DeviceActionTest(unittest.TestCase):
         self.assertEqual(checks, 0)
 
 
+class CpuStepsTest(unittest.TestCase):
+    class FakeClient:
+        def __init__(self, halted, error=False):
+            self.status = type("S", (), {"halted": halted, "error": error,
+                                         "error_code": 3 if error else 0, "pc": 0x120})()
+            self.registers = list(range(32))
+
+        def get_status(self):
+            return self.status
+
+        def read_register(self, number):
+            return self.registers[number]
+
+        def read_memory(self, address, length):
+            return bytes(length)
+
+        def halt_cpu(self):
+            self.status.halted = True
+
+    def run_steps(self, text, client):
+        lines = []
+        steps = board_script.parse(text)
+        fake = FakeBoard()
+        fake.get_status = client.get_status
+        fake.read_register = client.read_register
+        fake.read_memory = client.read_memory
+        fake.halt_cpu = client.halt_cpu
+        checks = board_script.run(fake, steps, settle=0, log=lines.append)
+        return checks, lines
+
+    def test_dump_escribe_estado_registros_y_codigo(self):
+        checks, lines = self.run_steps("@0 dump\n", self.FakeClient(halted=True, error=True))
+        text = "\n".join(lines)
+        self.assertIn("halted=True error=True code=0x03 pc=0x00000120", text)
+        self.assertIn("R31=0x0000001f", text)
+        self.assertIn("<--", text)
+
+    def test_dump_con_la_cpu_en_marcha_avisa_y_no_lee_registros(self):
+        _, lines = self.run_steps("@0 dump\n", self.FakeClient(halted=False))
+        text = "\n".join(lines)
+        self.assertIn("en marcha", text)
+        self.assertNotIn("R31=", text)
+
+    def test_dump_halt_para_la_cpu_antes(self):
+        client = self.FakeClient(halted=False)
+        _, lines = self.run_steps("@0 dump halt\n", client)
+        self.assertTrue(client.status.halted)
+        self.assertIn("R0 =0x00000000", "\n".join(lines))
+
+    def test_expect_cpu(self):
+        checks, _ = self.run_steps("@0 expect cpu halted\n+0 expect cpu error\n",
+                                   self.FakeClient(halted=True, error=True))
+        self.assertEqual(checks, 2)
+        with self.assertRaises(ScriptFailure):
+            self.run_steps("@0 expect cpu running\n", self.FakeClient(halted=True))
+
+    def test_wait_cpu_agota_el_tiempo(self):
+        with self.assertRaises(ScriptFailure):
+            self.run_steps("@0 wait cpu halted 100\n", self.FakeClient(halted=False))
+
+    def test_cpu_con_un_estado_que_no_existe(self):
+        with self.assertRaises(ScriptError):
+            board_script.parse("@0 expect cpu dormida\n")
+
+
 class MouseTest(unittest.TestCase):
     def test_click_cae_en_la_celda_aunque_el_puntero_estuviera_en_otro_sitio(self):
         for start in [(500, 100), (0, 0), (639, 479)]:

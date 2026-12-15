@@ -50,6 +50,7 @@ from tools.sim_devices import InputDevice  # noqa: E402
 
 DEFAULT_WAIT_MS = 5000
 POLL_SECONDS = 0.02
+CPU_STATES = ("running", "halted", "error")
 
 
 class ScriptError(ValueError):
@@ -143,6 +144,25 @@ def _board_step(at: int, line: int, rest: str, tokens: list[str]) -> Step:
     verb = tokens[0].lower()
     args = tokens[1:]
 
+    if verb == "dump":
+        if args not in ([], ["halt"]):
+            raise ScriptError("dump admite solo `halt` (parar la CPU antes de volcar)")
+        halt = bool(args)
+        return Step(at, line, rest, lambda r: r.dump(halt))
+    if verb in ("expect", "wait") and args and args[0].lower() == "cpu":
+        if len(args) < 2 or args[1].lower() not in CPU_STATES:
+            raise ScriptError(f"{verb} cpu admite {', '.join(CPU_STATES)}")
+        state = args[1].lower()
+        extra = args[2:]
+        if verb == "expect":
+            if extra:
+                raise ScriptError(f"sobra: {' '.join(extra)}")
+            return Step(at, line, rest, lambda r: r.cpu(state, 0))
+        if len(extra) > 1:
+            raise ScriptError(f"sobra: {' '.join(extra[1:])}")
+        timeout = _int(extra[0], "tiempo") if extra else DEFAULT_WAIT_MS
+        return Step(at, line, rest, lambda r: r.cpu(state, timeout))
+
     if verb in ("click", "moveto"):
         if verb == "click" and len(args) not in (2, 3):
             raise ScriptError("click admite `COLUMNA FILA [BOTON]`")
@@ -188,7 +208,7 @@ def parse(text: str) -> list[Step]:
             if not rest:
                 raise ScriptError("falta la acción")
             verb = rest.split(None, 1)[0].lower()
-            if verb in ("click", "moveto", "expect", "wait"):
+            if verb in ("click", "moveto", "expect", "wait", "dump"):
                 try:
                     tokens = shlex.split(rest, comments=True)
                 except ValueError as error:
@@ -272,7 +292,7 @@ class Runner:
         deadline = time.monotonic() + timeout
         self.board.flush(settle=operator == "absent")
         while True:
-            shot = board_input.read_screen(self.board.client, rows)
+            shot = board_input.read_screen(self.board.client, rows, self.board.service)
             if _holds(shot, rows, operator, text):
                 return True, shot
             if time.monotonic() >= deadline:
@@ -298,6 +318,28 @@ class Runner:
             raise ScriptFailure(
                 f"tras {timeout_ms} ms sigue sin cumplirse que "
                 f"{_describe(rows, operator, text)}; hay:\n{seen}")
+        self.checks += 1
+
+    def dump(self, halt: bool) -> None:
+        """El estado de la CPU (registros, pc, código alrededor) en el registro del guion."""
+        from tools import board_dump
+        board_dump.dump(self.board.client, halt=halt, log=self.log)
+
+    def cpu(self, state: str, timeout_ms: int) -> None:
+        """`expect cpu ...` (timeout 0: mira una vez) o `wait cpu ...`."""
+        def holds() -> bool:
+            status = self.board.client.get_status()
+            return {"running": not status.halted, "halted": status.halted,
+                    "error": status.error}[state]
+
+        deadline = time.monotonic() + timeout_ms / 1000
+        while not holds():
+            if time.monotonic() >= deadline:
+                status = self.board.client.get_status()
+                raise ScriptFailure(
+                    f"esperaba cpu {state}, y hay halted={status.halted} error={status.error} "
+                    f"code=0x{status.error_code:02x} pc=0x{status.pc:08x}")
+            self.board.sleep(POLL_SECONDS)
         self.checks += 1
 
     def release_everything(self) -> None:

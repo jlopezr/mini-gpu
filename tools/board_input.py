@@ -98,13 +98,15 @@ class Screen:
         return self.cells[row][column]
 
 
-def read_screen(client, rows=None) -> Screen:
+def read_screen(client, rows=None, service=None) -> Screen:
     """Lee la pantalla de texto (o solo las `rows` pedidas) por el monitor."""
     wanted = range(ROWS) if rows is None else rows
     cells = {}
     for number in wanted:
         base = TEXT_BASE + number * COLS * 4
         cells[number] = [client.read_word(base + 4 * column) for column in range(COLS)]
+        if service is not None:
+            service()       # leer la pantalla entera son ~5 s: el /pc no puede esperar tanto
     return Screen(cells)
 
 
@@ -266,7 +268,7 @@ class BoardInput:
     # ---- pantalla -------------------------------------------------------------
 
     def screen(self, rows=None) -> Screen:
-        return read_screen(self.client, rows)
+        return read_screen(self.client, rows, self.service)
 
     def wait_for(self, text: str, timeout: float = 5.0, rows=None) -> Screen:
         """Lee la pantalla hasta que aparezca `text`. TimeoutError si no."""

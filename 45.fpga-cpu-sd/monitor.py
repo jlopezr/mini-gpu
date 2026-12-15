@@ -391,6 +391,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "send",
             "input",
             "screen",
+            "dump",
         ),
     )
     parser.add_argument("arguments", nargs="*", metavar="ARG")
@@ -607,12 +608,13 @@ def main() -> int:
             "send": 1,
             "input": 0,
             "screen": 0,
+            "dump": 0,
         }
         # `perf` admite un argumento opcional: la ventana en segundos.
         if args.command == "perf" and len(args.arguments) <= 1:
             pass
         # `screen` admite las filas que se quieren ver; sin ninguna, todas.
-        elif args.command == "screen":
+        elif args.command in ("screen", "dump"):
             pass
         elif len(args.arguments) != expected_arguments[args.command]:
             raise MonitorError(
@@ -816,6 +818,21 @@ def main() -> int:
                     client.run_cpu()
                 interactive_input(client, home=not args.keep_pointer,
                                   server=server)
+            elif args.command == "dump":
+                # El estado de la CPU de una vez: `dump`, `dump halt`, `dump [halt] DIRECCION LONGITUD`.
+                from tools import board_dump
+
+                pedido = list(args.arguments)
+                parar = bool(pedido) and pedido[0].lower() == "halt"
+                if parar:
+                    pedido.pop(0)
+                if len(pedido) not in (0, 2):
+                    raise MonitorError("dump admite `[halt] [DIRECCION LONGITUD]`")
+                memoria = None
+                if pedido:
+                    memoria = (parse_integer(pedido[0], 0xFFFFFFFF, "direccion"),
+                               parse_integer(pedido[1], 1 << 20, "longitud"))
+                board_dump.dump(client, halt=parar, memory=memoria)
             elif args.command == "screen":
                 # La pantalla de texto como texto: sin ventana ni captura. Sin
                 # argumentos, las 30 filas (~5 s: la RAM de texto se lee palabra
