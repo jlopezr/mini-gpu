@@ -18,3 +18,13 @@ $apps = Join-Path $PSScriptRoot 'apps'
 New-Item -ItemType Directory -Force $apps | Out-Null
 & $cc $basic -o (Join-Path $apps 'BASIC.APP')
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+# Axel F: the MOD player of 41.MODPlay, with the song inside. Any key stops it and goes back to the shell.
+$mod = Join-Path $root '41.MODPlay'
+$tmp = Join-Path ([IO.Path]::GetTempPath()) 'axelf-build'
+New-Item -ItemType Directory -Force $tmp | Out-Null
+Copy-Item (Join-Path $mod 'axel.mod') (Join-Path $tmp 'axel.bin') -Force
+& $cc (Join-Path $mod 'miniplayer.c') (Join-Path $mod 'modplay.c') (Join-Path $root 'runtime\src\string.c') `
+    -I $mod -D MOD_SAMPLE_RATE=48000 --data "mod=$(Join-Path $tmp 'axel.bin')" --output-dir $tmp
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Copy-Item (Join-Path $tmp 'miniplayer.bin') (Join-Path $out 'AXELF.APP') -Force
