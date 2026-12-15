@@ -1,9 +1,10 @@
 /*
  * mini-shell: a Norton Commander-like file manager. One tree, as in Unix: "/" holds
  * the mount points "sd" (the microSD) and "pc" (a folder of the PC, when there is
- * one). Two panels list a directory each; Tab changes panel, Enter opens a
- * directory, Backspace goes up. For now it only looks: it does not copy, delete or
- * run anything yet.
+ * one). The left panel lists a directory; Enter opens a directory or runs a program,
+ * Backspace goes up. The right one is by default a preview of the selected file (an
+ * icon is drawn, anything else shows its name, type and size); F3 swaps it for a
+ * second list, and Tab changes panel then. It does not copy or delete yet.
  *
  * Plain libc string functions only (the MiniCPU runtime has them); what it needs
  * from the file system is in ms_fs.h.
@@ -15,20 +16,32 @@
 #include "../v.tui/console.h"
 #include "ms_fs.h"
 #include "ms_exec.h"
+#include "ms_icon.h"
 
 #define MAX_ENTRIES 256
 #define VIEW_MAX    (MAX_ENTRIES + 1)   /* the entries and the ".." row */
 #define PATH_CAP    256
-/* Characters of a row, and so the widest panel. The MiniCPU console has 80 columns,
-   and its static buffers go inside the .bin (they also push the .inc of the runtime
-   out of the reach of a JAL): keep them small there. */
+/* Characters of a row, and so the widest panel. The MiniCPU console has 80 columns
+   and a panel is half of it; its static buffers go inside the .bin (they also push
+   the .inc of the runtime out of the reach of a JAL, 128 KB): keep them small there. */
 #ifdef __MINIGPU__
-#define ROW_CAP     80
+#define ROW_CAP     48
 #else
 #define ROW_CAP     160
 #endif
 #define STATUS_CAP  64
 #define MIN_ROW     20
+
+/* Cells of the preview (the inside of its window); the same reasons as ROW_CAP. */
+#ifdef __MINIGPU__
+#define PV_COLS_MAX 40
+#define PV_ROWS_MAX 28
+#else
+#define PV_COLS_MAX 100
+#define PV_ROWS_MAX 60
+#endif
+#define ICO_BUFFER  1024   /* a file of more than MS_ICO_BYTES is not an icon: cut here */
+#define FULL_CAP    (PATH_CAP + MS_NAME_MAX + 2)
 
 #define CMD_OPEN    101
 #define CMD_UP      102
@@ -36,10 +49,12 @@
 #define CMD_QUIT    104
 #define CMD_ABOUT   105
 #define CMD_ABOUT_OK 106
+#define CMD_VIEW    107
 
 /* Norton-style: light cyan on blue, and the cursor black on cyan. */
 #define PANEL_ATTR   TUI_ATTR(TUI_LIGHTCYAN, TUI_BLUE)
 #define CURSOR_ATTR  TUI_ATTR(TUI_BLACK, TUI_CYAN)
+#define TITLE_ATTR   TUI_ATTR(TUI_WHITE, TUI_BLUE)
 
 typedef struct Panel {
     TuiWindow window;
@@ -60,6 +75,21 @@ typedef struct Panel {
     int has_up;                /* row 0 is ".." */
 } Panel;
 
+/*
+ * The right side when it is a preview: a window with a canvas of cells that
+ * preview_render() fills in for the selected row of the left panel.
+ */
+typedef struct Preview {
+    TuiWindow window;
+    TuiCanvas canvas;
+    TuiCell cells[PV_COLS_MAX * PV_ROWS_MAX];
+    int cols;                  /* the part of cells[] in use: the inside of the window */
+    int rows;
+    int valid;                 /* the cells show `shown` (0 forces a new render) */
+    char shown[FULL_CAP];      /* path of what is shown; ".." or "!" or "" otherwise */
+    unsigned char file[ICO_BUFFER];
+} Preview;
+
 typedef struct App {
     int running;
 
@@ -69,6 +99,8 @@ typedef struct App {
     TuiPanel screen;
     Panel left;
     Panel right;
+    Preview preview;
+    int preview_on;            /* the right side is the preview (else the list `right`) */
 
     TuiWindow about_window;
     TuiLabel about_title;
@@ -340,23 +372,41 @@ static const Opener openers[] = {
     { ".APP", ms_exec },
 };
 
-static OpenAction opener_for(const char *name)
+/* Does the name end in `extension` (upper case, with the dot), whatever its case? */
+static int has_extension(const char *name, const char *extension)
 {
     int len = (int)strlen(name);
-    int i, k, ext_len;
+    int ext_len = (int)strlen(extension);
+    int k;
+
+    if (len <= ext_len)
+        return 0;
+    for (k = 0; k < ext_len; ++k) {
+        if (toupper((unsigned char)name[len - ext_len + k]) != extension[k])
+            return 0;
+    }
+    return 1;
+}
+
+static OpenAction opener_for(const char *name)
+{
+    int i;
 
     for (i = 0; i < (int)(sizeof(openers) / sizeof(openers[0])); ++i) {
-        ext_len = (int)strlen(openers[i].extension);
-        if (len <= ext_len)
-            continue;
-        for (k = 0; k < ext_len; ++k) {
-            if (toupper((unsigned char)name[len - ext_len + k]) != openers[i].extension[k])
-                break;
-        }
-        if (k == ext_len)
+        if (has_extension(name, openers[i].extension))
             return openers[i].action;
     }
     return 0;
+}
+
+/* The VFS path of an entry of the panel: "/sd/GAMES" + "DOOM" -> "/sd/GAMES/DOOM". */
+static void entry_path(const Panel *p, const MsEntry *e, char *out, int cap)
+{
+    out[0] = '\0';
+    append(out, cap, p->path);
+    if (p->path[1] != '\0')
+        append(out, cap, "/");
+    append(out, cap, e->name);
 }
 
 /* Enter on the selected row: ".." and directories open, a file runs its action.
@@ -366,7 +416,7 @@ static const char *panel_open(Panel *p)
     const MsEntry *e;
     OpenAction action;
     const char *error;
-    char full[PATH_CAP + MS_NAME_MAX + 2];
+    char full[FULL_CAP];
     int v;
 
     v = tui_listbox_get_selected(&p->list);
@@ -381,11 +431,7 @@ static const char *panel_open(Panel *p)
         action = opener_for(e->name);
         if (action == 0)
             return "No action for this file type";
-        full[0] = '\0';
-        append(full, sizeof(full), p->path);
-        if (p->path[1] != '\0')
-            append(full, sizeof(full), "/");
-        append(full, sizeof(full), e->name);
+        entry_path(p, e, full, sizeof(full));
         error = 0;
         if (action(full, &error) != 0 && error != 0)
             return error;
@@ -417,6 +463,194 @@ static void panel_init(Panel *p, int width, int row_width, const char *path)
     tui_listbox_set_scrollbar(&p->list, 1);
     tui_listbox_set_command(&p->list, CMD_OPEN);
     tui_add(&p->window.control, &p->list.control);
+}
+
+/*
+ * ------------------------------------------------------------
+ * Preview
+ * ------------------------------------------------------------
+ */
+
+static void pv_fill(Preview *pv, int attr)
+{
+    int i;
+
+    for (i = 0; i < pv->cols * pv->rows; ++i) {
+        pv->cells[i].ch = ' ';
+        pv->cells[i].attr = (unsigned short)attr;
+    }
+}
+
+static void pv_cell(Preview *pv, int col, int row, int ch, int attr)
+{
+    TuiCell *cell;
+
+    if (col < 0 || col >= pv->cols || row < 0 || row >= pv->rows)
+        return;
+    cell = &pv->cells[row * pv->cols + col];
+    cell->ch = (unsigned short)ch;
+    cell->attr = (unsigned short)attr;
+}
+
+/* A line of text from (col, row); what does not fit is cut. */
+static void pv_text(Preview *pv, int col, int row, const char *text, int attr)
+{
+    int i;
+
+    for (i = 0; text[i] != '\0'; ++i)
+        pv_cell(pv, col + i, row, (unsigned char)text[i], attr);
+}
+
+/*
+ * An icon of 32x32 pixels in 32x16 cells: each cell is an upper half block, the pixel
+ * above in the foreground and the one below in the background; where only one of
+ * them is opaque the cell is a half block of that one over the panel's blue.
+ */
+static void pv_icon(Preview *pv, const unsigned char *ico, int col, int row)
+{
+    int x, y, top, bottom;
+
+    for (y = 0; y < MS_ICO_SIZE; y += 2) {
+        for (x = 0; x < MS_ICO_SIZE; ++x) {
+            top = ms_ico_pixel(ico, x, y);
+            bottom = ms_ico_pixel(ico, x, y + 1);
+            if (top < 0 && bottom < 0)
+                pv_cell(pv, col + x, row + y / 2, ' ', PANEL_ATTR);
+            else if (top < 0)
+                pv_cell(pv, col + x, row + y / 2, TUI_CH_LOWER_HALF,
+                        TUI_ATTR((int)ms_ico_color((unsigned)bottom), TUI_BLUE));
+            else if (bottom < 0)
+                pv_cell(pv, col + x, row + y / 2, TUI_CH_UPPER_HALF,
+                        TUI_ATTR((int)ms_ico_color((unsigned)top), TUI_BLUE));
+            else
+                pv_cell(pv, col + x, row + y / 2, TUI_CH_UPPER_HALF,
+                        TUI_ATTR((int)ms_ico_color((unsigned)top),
+                                 (int)ms_ico_color((unsigned)bottom)));
+        }
+    }
+}
+
+/*
+ * Fills the cells for `e` (an entry of the left panel at `path`; 0 for the ".." row or
+ * when nothing is selected). `failed`: the folder could not be read.
+ */
+static void preview_render(Preview *pv, const MsEntry *e, int is_up, int failed,
+                           const char *path)
+{
+    char num[24];             /* "4294967295 bytes" */
+    const char *kind;
+    int icon;
+    int n;
+
+    pv_fill(pv, PANEL_ATTR);
+    if (failed) {
+        pv_text(pv, 1, 1, "Cannot read this folder", PANEL_ATTR);
+        return;
+    }
+    if (is_up) {
+        pv_text(pv, 1, 1, "..", TITLE_ATTR);
+        pv_text(pv, 1, 2, "Up one level", PANEL_ATTR);
+        return;
+    }
+    if (e == 0)
+        return;
+
+    pv_text(pv, 1, 1, e->name, TITLE_ATTR);
+
+    icon = 0;
+    if (e->is_dir) {
+        kind = "Folder";
+    } else if (has_extension(e->name, ".ICO")) {
+        n = ms_read_file(path, pv->file, ICO_BUFFER);
+        if (n >= 0 && ms_ico_valid(pv->file, n)) {
+            icon = 1;
+            kind = "Icon, 32x32 in 16 colors";
+        } else {
+            kind = "Not a 32x32, 16-color icon";
+        }
+    } else if (has_extension(e->name, ".APP")) {
+        kind = "Program";
+    } else {
+        kind = "File";
+    }
+    pv_text(pv, 1, 2, kind, PANEL_ATTR);
+
+    if (!e->is_dir) {
+        format_ulong(num, e->size);
+        append(num, (int)sizeof num, " bytes");
+        pv_text(pv, 1, 3, num, PANEL_ATTR);
+    }
+    if (icon)
+        pv_icon(pv, pv->file, (pv->cols - MS_ICO_SIZE) / 2, 5);
+}
+
+/*
+ * Keeps the preview showing the selected row of the left panel. Cheap when nothing
+ * changed; reading an icon from the card or the PC happens once per new selection.
+ */
+static void preview_update(App *app)
+{
+    Preview *pv;
+    Panel *p;
+    const MsEntry *e;
+    char key[FULL_CAP];
+    int v;
+    int is_up;
+
+    if (!app->preview_on)
+        return;
+    pv = &app->preview;
+    p = &app->left;
+
+    e = 0;
+    is_up = 0;
+    key[0] = '\0';
+    v = tui_listbox_get_selected(&p->list);
+    if (p->failed) {
+        append(key, FULL_CAP, "!");
+    } else if (v >= 0) {
+        e = panel_entry(p, v);
+        if (e == 0) {
+            is_up = 1;
+            append(key, FULL_CAP, "..");
+        } else {
+            entry_path(p, e, key, FULL_CAP);
+        }
+    }
+
+    if (pv->valid && strcmp(key, pv->shown) == 0)
+        return;
+    pv->shown[0] = '\0';
+    append(pv->shown, FULL_CAP, key);
+    pv->valid = 1;
+    preview_render(pv, e, is_up, p->failed, key);
+    tui_invalidate(&pv->canvas.control);
+}
+
+static void preview_init(Preview *pv, int width, int height)
+{
+    pv->cols = width - 2;
+    pv->rows = height - 4;
+    if (pv->cols > PV_COLS_MAX)
+        pv->cols = PV_COLS_MAX;
+    if (pv->rows > PV_ROWS_MAX)
+        pv->rows = PV_ROWS_MAX;
+    if (pv->cols < 1)
+        pv->cols = 1;
+    if (pv->rows < 1)
+        pv->rows = 1;
+    pv->valid = 0;
+    pv->shown[0] = '\0';
+    pv_fill(pv, PANEL_ATTR);
+
+    tui_window_init(&pv->window, 0, 0, width, 1, "Preview");
+    tui_window_set_flags(&pv->window, TUI_WINDOW_FIXED | TUI_WINDOW_TITLE_LEFT);
+    pv->window.control.attr = PANEL_ATTR;
+
+    tui_canvas_init(&pv->canvas, 0, 0, 1, 1, pv->cells, pv->cols, pv->rows);
+    pv->canvas.control.dock = TUI_DOCK_FILL;
+    pv->canvas.control.attr = PANEL_ATTR;
+    tui_add(&pv->window.control, &pv->canvas.control);
 }
 
 /*
@@ -529,6 +763,7 @@ static void cmd_reload(void *context, int command)
 
     (void)command;
     p = active_panel((App *)context);
+    ((App *)context)->preview.valid = 0;   /* the file may have changed */
 
     /* At the root, ask again whether a PC is there: it may have arrived since. */
     if (at_root(p))
@@ -549,6 +784,38 @@ static void cmd_quit(void *context, int command)
 {
     (void)command;
     ((App *)context)->running = 0;
+}
+
+/*
+ * The right side is the preview or a second list. Going to the list it starts where
+ * the left one is, so that F3 is also a way to copy the place; going back, the focus
+ * goes to the left list (the preview has none).
+ */
+static void set_preview(App *app, int on)
+{
+    if (on == app->preview_on)
+        return;
+    if (on) {
+        tui_desktop_set_focus(&app->desktop, &app->left.list.control);
+        tui_remove(&app->right.window.control);
+        tui_add(&app->screen.control, &app->preview.window.control);
+        app->preview.valid = 0;
+    } else {
+        tui_remove(&app->preview.window.control);
+        app->right.path[0] = '\0';
+        append(app->right.path, PATH_CAP, app->left.path);
+        panel_load(&app->right, 0);
+        tui_add(&app->screen.control, &app->right.window.control);
+    }
+    app->preview_on = on;
+}
+
+static void cmd_view(void *context, int command)
+{
+    App *app = (App *)context;
+
+    (void)command;
+    set_preview(app, !app->preview_on);
 }
 
 /* The About window floats over the desktop until OK (or Esc) takes it away. */
@@ -586,6 +853,7 @@ static const TuiCommand command_table[] = {
     { CMD_OPEN,   0, cmd_open },
     { CMD_UP,     0, cmd_up },
     { CMD_RELOAD, 0, cmd_reload },
+    { CMD_VIEW,   0, cmd_view },
     { CMD_QUIT,   0, cmd_quit },
     TUI_COMMANDS_END
 };
@@ -598,19 +866,25 @@ static TuiMenuItem file_items[] = {
     { "Exit",      CMD_QUIT,   TUI_KEY_F10,  0 }
 };
 
+static TuiMenuItem view_items[] = {
+    { "Preview",   CMD_VIEW,   TUI_KEY_F3,   0 }
+};
+
 static TuiMenuItem help_items[] = {
     { "About", CMD_ABOUT, TUI_KEY_F1, 0 }
 };
 
 static TuiMenu menus[] = {
     { "File", file_items, 5 },
+    { "View", view_items, 1 },
     { "Help", help_items, 1 }
 };
 
 static TuiStatusItem status_items[] = {
-    { "Help",   TUI_KEY_F1,  CMD_ABOUT  },
-    { "Reload", TUI_KEY_F5,  CMD_RELOAD },
-    { "Exit",   TUI_KEY_F10, CMD_QUIT   }
+    { "Help",    TUI_KEY_F1,  CMD_ABOUT  },
+    { "Preview", TUI_KEY_F3,  CMD_VIEW   },
+    { "Reload",  TUI_KEY_F5,  CMD_RELOAD },
+    { "Exit",    TUI_KEY_F10, CMD_QUIT   }
 };
 
 static void build_screen(App *app)
@@ -642,11 +916,18 @@ static void build_screen(App *app)
     tui_panel_init(&app->screen, 0, 0, 1, 1);
     app->screen.control.dock = TUI_DOCK_FILL;
 
-    /* The left one docks first; the right one takes what is left. */
+    preview_init(&app->preview, right_width, tui_console_height());
+
+    /* The left one docks first; the right one takes what is left: the preview or the
+       second list, one of them at a time (set_preview swaps them). */
     app->left.window.control.dock = TUI_DOCK_LEFT;
     app->right.window.control.dock = TUI_DOCK_FILL;
+    app->preview.window.control.dock = TUI_DOCK_FILL;
     tui_add(&app->screen.control, &app->left.window.control);
-    tui_add(&app->screen.control, &app->right.window.control);
+    if (app->preview_on)
+        tui_add(&app->screen.control, &app->preview.window.control);
+    else
+        tui_add(&app->screen.control, &app->right.window.control);
 
     /* Built here, added to the desktop only while it is open. */
     tui_window_init(&app->about_window, (total - 44) / 2, 8, 44, 11, "About");
@@ -655,7 +936,7 @@ static void build_screen(App *app)
     tui_label_init(&app->about_title, 1, 1, "mini-shell");
     tui_label_init(&app->about_line1, 1, 3, "A file manager for /sd and /pc.");
     tui_label_init(&app->about_line2, 1, 4, "TUI: v.tui    Files: FatFs, read-only");
-    tui_label_init(&app->about_line3, 1, 6, "Tab panel  Enter open  Bksp up  F10 exit");
+    tui_label_init(&app->about_line3, 1, 6, "F3 preview  Enter open  Bksp up  F10 exit");
     tui_button_init(&app->about_ok, 17, 8, 8, "OK", CMD_ABOUT_OK);
     tui_add(&app->about_window.control, &app->about_title.control);
     tui_add(&app->about_window.control, &app->about_line1.control);
@@ -675,12 +956,13 @@ int main(void)
         return 1;
 
     tui_desktop_init(&app.desktop);
-    tui_menubar_init(&app.menu_bar, menus, 2);
-    tui_statusbar_init(&app.status_bar, status_items, 3);
+    tui_menubar_init(&app.menu_bar, menus, 3);
+    tui_statusbar_init(&app.status_bar, status_items, 4);
     tui_add(&app.desktop.control, &app.menu_bar.control);
     tui_add(&app.desktop.control, &app.status_bar.control);
     tui_desktop_set_commands(&app.desktop, command_table, &app, &app.status_bar);
 
+    app.preview_on = ms_preview_default();
     build_screen(&app);
     tui_add(&app.desktop.control, &app.screen.control);
 
@@ -693,6 +975,7 @@ int main(void)
 
     while (app.running) {
         status_update(&app);
+        preview_update(&app);
         tui_draw_pending(&app.desktop);
 
         if (!tui_read_event(&event))

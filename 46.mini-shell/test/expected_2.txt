@@ -1,4 +1,4 @@
-  File  Help
+  File  View  Help
 ## /sd/DOCS ############################## / ###################################
 #..                               <DIR>##pc                               <DIR>#
 #alpha.txt                            1##sd                               <DIR>#
@@ -27,4 +27,4 @@
 #                                      ##                                      #
 #                                      ##                                      #
 ################################################################################
- F1 Help  F5 Reload  F10 Exit                                 Zeta.txt  1 bytes
+ F1 Help  F3 Preview  F5 Reload  F10 Exit                     Zeta.txt  1 bytes

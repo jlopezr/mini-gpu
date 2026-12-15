@@ -1,6 +1,6 @@
 /*
  * A console backend with the keys written down, for running mini-shell without a
- * terminal: it feeds the keys of a scenario (MS_SCENARIO=1..10), and when they run
+ * terminal: it feeds the keys of a scenario (MS_SCENARIO=1..14), and when they run
  * out it prints the screen and exits. The scenarios depend on the card in test\sd.
  */
 #include <stdio.h>
@@ -52,6 +52,20 @@ static const int scenario9[] = { E, D, E, D, E };
 /* Enter on PCFILE.TXT: no action for that type. */
 static const int scenario10[] = { E, D, D, E };
 
+/* The next ones run with the preview on the right (the default; 1 to 10 set MS_PANELS=2). */
+
+/* Nothing typed: the root, with pc selected and the preview of that folder. */
+static const int scenario11[] = { TUI_KEY_NONE };
+
+/* Into pc and down to SPLASH.ICO: its icon is drawn. */
+static const int scenario12[] = { E, D, D, D };
+
+/* Into pc and down to PCFILE.TXT: name, type and size. */
+static const int scenario13[] = { E, D, D };
+
+/* F3: the second list in place of the preview, in the same place as the first one. */
+static const int scenario14[] = { E, D, TUI_KEY_F3 };
+
 int tui_console_init(void)
 {
     const char *s;
@@ -59,7 +73,8 @@ int tui_console_init(void)
 
     static const int *const table[] = {
         scenario1, scenario2, scenario3, scenario4,
-        scenario5, scenario6, scenario7, scenario8, scenario9, scenario10
+        scenario5, scenario6, scenario7, scenario8, scenario9, scenario10,
+scenario11, scenario12, scenario13, scenario14
     };
     static const int lengths[] = {
         (int)(sizeof(scenario1) / sizeof(scenario1[0])),
@@ -71,12 +86,16 @@ int tui_console_init(void)
         (int)(sizeof(scenario7) / sizeof(scenario7[0])),
         (int)(sizeof(scenario8) / sizeof(scenario8[0])),
         (int)(sizeof(scenario9) / sizeof(scenario9[0])),
-        (int)(sizeof(scenario10) / sizeof(scenario10[0]))
+        (int)(sizeof(scenario10) / sizeof(scenario10[0])),
+(int)(sizeof(scenario11) / sizeof(scenario11[0])),
+(int)(sizeof(scenario12) / sizeof(scenario12[0])),
+(int)(sizeof(scenario13) / sizeof(scenario13[0])),
+(int)(sizeof(scenario14) / sizeof(scenario14[0]))
     };
 
     s = getenv("MS_SCENARIO");
     n = s != 0 ? atoi(s) : 1;
-    if (n < 1 || n > 10)
+    if (n < 1 || n > 14)
         n = 1;
     keys = table[n - 1];
     key_count = lengths[n - 1];

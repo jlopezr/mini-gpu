@@ -1,9 +1,9 @@
-  File  Help
+  File  View  Help
 ## /pc ################################### / ###################################
 #..                               <DIR>##pc                               <DIR>#
 #JUEGOS                           <DIR>##sd                               <DIR>#
 #PCFILE.TXT                          12##                                      #
-#                                      ##                                      #
+#SPLASH.ICO                         766##                                      #
 #                                      ##                                      #
 #                                      ##                                      #
 #                                      ##                                      #
@@ -27,4 +27,4 @@
 #                                      ##                                      #
 #                                      ##                                      #
 ################################################################################
- F1 Help  F5 Reload  F10 Exit                      No action for this file type
+ F1 Help  F3 Preview  F5 Reload  F10 Exit          No action for this file type

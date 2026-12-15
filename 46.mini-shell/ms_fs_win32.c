@@ -37,6 +37,56 @@ int ms_pc_present(int rescan)
            (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
 }
 
+int ms_preview_default(void)
+{
+    const char *panels;
+
+    panels = getenv("MS_PANELS");
+    return !(panels != 0 && strcmp(panels, "2") == 0);
+}
+
+int ms_read_file(const char *path, unsigned char *buf, int max)
+{
+    char full[FULL_CAP];
+    const char *root;
+    const char *rest;
+    char volume[3];
+    size_t length;
+    size_t i;
+    HANDLE file;
+    DWORD got;
+
+    /* "/sd/A/B.ICO" is volume "sd" and rest "/A/B.ICO". */
+    if (path[0] != '/' || path[1] == '\0' || path[2] == '\0' || path[3] != '/')
+        return -1;
+    volume[0] = path[1];
+    volume[1] = path[2];
+    volume[2] = '\0';
+    if (strcmp(volume, "sd") != 0 && strcmp(volume, "pc") != 0)
+        return -1;
+    root = volume_root(volume);
+    if (root == 0)
+        return -1;
+    rest = path + 3;
+
+    length = strlen(root);
+    if (length + strlen(rest) + 2 >= FULL_CAP)
+        return -1;
+    memcpy(full, root, length);
+    for (i = 0; rest[i] != '\0'; ++i)
+        full[length + i] = rest[i] == '/' ? '\\' : rest[i];
+    full[length + i] = '\0';
+
+    file = CreateFileA(full, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING,
+                       FILE_ATTRIBUTE_NORMAL, 0);
+    if (file == INVALID_HANDLE_VALUE)
+        return -1;
+    if (!ReadFile(file, buf, (DWORD)max, &got, 0))
+        got = 0;
+    CloseHandle(file);
+    return (int)got;
+}
+
 int ms_list_dir(const char *path, MsEntry *out, int max, int *skipped)
 {
     char pattern[FULL_CAP];

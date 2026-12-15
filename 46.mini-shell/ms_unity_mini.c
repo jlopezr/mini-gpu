@@ -22,6 +22,7 @@
 #include "../v.tui/tui_scrollbar.c"
 #include "../v.tui/tui_textmodel.c"
 #include "../v.tui/tui_editor.c"
+#include "../v.tui/tui_canvas.c"
 #include "../v.tui/console_mini.c"
 
 #include "ms_fs_mini.c"

@@ -35,4 +35,18 @@ int ms_list_dir(const char *path, MsEntry *out, int max, int *skipped);
  */
 int ms_pc_present(int rescan);
 
+/*
+ * Reads the file `path` into buf, up to `max` bytes; a longer file is cut (the caller
+ * knows its size from the listing). Returns how many bytes it read, or -1 if the file
+ * cannot be opened.
+ */
+int ms_read_file(const char *path, unsigned char *buf, int max);
+
+/*
+ * 1 if the shell starts with the preview on the right, 0 with two lists of files.
+ * Always 1 on the MiniCPU; on Windows MS_PANELS=2 asks for the two lists (the test
+ * scenarios of the lists use it).
+ */
+int ms_preview_default(void);
+
 #endif

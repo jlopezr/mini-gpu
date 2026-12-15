@@ -16,14 +16,14 @@ TUI_SRC = $(TUI)\tui.c $(TUI)\tui_window.c $(TUI)\tui_button.c $(TUI)\tui_label.
 	$(TUI)\tui_panel.c $(TUI)\tui_edit.c $(TUI)\tui_listbox.c $(TUI)\tui_menu.c \
 	$(TUI)\tui_statusbar.c $(TUI)\tui_checkbox.c $(TUI)\tui_radiobutton.c \
 	$(TUI)\tui_combobox.c $(TUI)\tui_scrollbar.c $(TUI)\tui_textmodel.c \
-	$(TUI)\tui_editor.c
+	$(TUI)\tui_editor.c $(TUI)\tui_canvas.c
 
 BACKEND_SRC = $(TUI)\console_vt_win32.c $(TUI)\console_dirty.c
 APP_SRC = ms_main.c ms_fs_win32.c ms_exec_win32.c
 
 all: $(TARGET)
 
-$(TARGET): $(APP_SRC) $(TUI_SRC) $(BACKEND_SRC) ms_fs.h \
+$(TARGET): $(APP_SRC) $(TUI_SRC) $(BACKEND_SRC) ms_fs.h ms_icon.h \
 	$(TUI)\tui.h $(TUI)\tui_internal.h $(TUI)\console.h
 	@if not exist $(OBJDIR) mkdir $(OBJDIR)
 	$(CC) $(CFLAGS) /Fe$@ $(APP_SRC) $(TUI_SRC) $(BACKEND_SRC)
@@ -31,7 +31,7 @@ $(TARGET): $(APP_SRC) $(TUI_SRC) $(BACKEND_SRC) ms_fs.h \
 # Sin terminal: test\console_script.c lleva las teclas escritas (MS_SCENARIO=1..4)
 # y al acabarse imprime la pantalla. test\expected_N.txt es lo que tiene que salir.
 SCRIPT_EXE = _build\ms_script.exe
-$(SCRIPT_EXE): $(APP_SRC) $(TUI_SRC) $(TUI)\console_dirty.c test\console_script.c ms_fs.h
+$(SCRIPT_EXE): $(APP_SRC) $(TUI_SRC) $(TUI)\console_dirty.c test\console_script.c ms_fs.h ms_icon.h
 	@if not exist $(OBJDIR) mkdir $(OBJDIR)
 	$(CC) $(CFLAGS) /Fe$@ $(APP_SRC) $(TUI_SRC) test\console_script.c
 
@@ -55,7 +55,7 @@ RUNTIME_SRC = $(RT)\src\vfs.c $(RT)\src\vfs_sd.c $(RT)\src\sd.c $(RT)\fatfs\disk
 	$(RT)\fatfs\ff.c $(RT)\fatfs\ffunicode.c $(RT)\src\stdio.c $(RT)\src\string.c \
 	$(RT)\src\vfs_pc.c $(RT)\src\vfs_dcache.inc
 
-$(MINI_BIN): ms_unity_mini.c ms_main.c ms_fs_mini.c ms_exec_mini.c ms_exec.h ms_fs.h $(TUI_SRC) $(TUI)\console_mini.c
+$(MINI_BIN): ms_unity_mini.c ms_main.c ms_fs_mini.c ms_exec_mini.c ms_exec.h ms_fs.h ms_icon.h $(TUI_SRC) $(TUI)\console_mini.c
 	@if not exist _build mkdir _build
 	$(PS) $(TOOLS)\mini-cc.ps1 ms_unity_mini.c $(RUNTIME_SRC) -D MINI_STDIO_FS -D CRT_SHELL --base 0x01F00000 -o $(MINI_BIN)
 
