@@ -14,5 +14,7 @@ foreach ($src in Get-ChildItem (Join-Path $root '46.mini-shell\apps') -Filter *.
 
 # mini-basic is a project of its own (31.mini-basic), not a single file of apps\: a unity build.
 $basic = Join-Path $root '31.mini-basic\mb_unity_mini.c'
-& $cc $basic -o (Join-Path $out 'BASIC.APP')
+$apps = Join-Path $PSScriptRoot 'apps'
+New-Item -ItemType Directory -Force $apps | Out-Null
+& $cc $basic -o (Join-Path $apps 'BASIC.APP')
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
