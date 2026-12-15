@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,6 +131,24 @@ class BoardInput:
         self.pressed: set[int] = set()
         self.buttons = 0
         self.mouse_present = connect
+        # Algo que hay que atender mientras se espera (p. ej. el /pc de `--fs`): devuelve si
+        # hizo algo. Una aplicacion parada esperando a esa respuesta no consume la FIFO, y el
+        # guion se quedaria esperando a que la consuma.
+        self.service: Callable[[], bool] | None = None
+
+    def sleep(self, seconds: float) -> None:
+        """Como `time.sleep`, pero atendiendo `service` mientras tanto."""
+        if self.service is None:
+            time.sleep(seconds)
+            return
+        deadline = time.monotonic() + seconds
+        while True:
+            busy = self.service()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            if not busy:
+                time.sleep(min(0.001, remaining))
 
     # ---- ciclo de vida --------------------------------------------------------
 
@@ -161,13 +180,15 @@ class BoardInput:
         deadline = time.monotonic() + timeout
         while self.adapter.pending and time.monotonic() < deadline:
             if not self.adapter.pump():
-                time.sleep(0.001)
+                self.sleep(0.001)
         while time.monotonic() < deadline:
             self.adapter.free = self.client.send_input_events([])
             if self.adapter.free == InputDevice.FIFO_DEPTH:
                 if settle:
-                    time.sleep(self.settle)
+                    self.sleep(self.settle)
                 return True
+            if self.service is not None:
+                self.service()
         return False
 
     # ---- palabras ya formadas (los guiones) -------------------------------------

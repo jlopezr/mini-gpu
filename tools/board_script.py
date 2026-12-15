@@ -277,7 +277,7 @@ class Runner:
                 return True, shot
             if time.monotonic() >= deadline:
                 return False, shot
-            time.sleep(POLL_SECONDS)
+            self.board.sleep(POLL_SECONDS)
 
     def expect(self, rows, operator: str, text: str) -> None:
         """Lo que se espera ver ya, tras dar a la aplicación tiempo de repintar: si
@@ -307,10 +307,14 @@ class Runner:
 
 
 def run(client, steps: list[Step], home: bool = True, settle: float = 0.15,
-        log: Callable[[str], None] = print) -> int:
-    """Ejecuta el guion en la placa. Devuelve cuántas comprobaciones pasaron."""
+        log: Callable[[str], None] = print,
+        service: Callable[[], bool] | None = None) -> int:
+    """Ejecuta el guion en la placa. Devuelve cuántas comprobaciones pasaron.
+
+    `service` se atiende en todas las esperas (el /pc de `--fs`, por ejemplo)."""
     with board_input.BoardInput(client, home=home, settle=settle,
                                 connect=False) as board:
+        board.service = service
         runner = Runner(board, log)
         start = time.monotonic()
         shown = None
@@ -318,7 +322,7 @@ def run(client, steps: list[Step], home: bool = True, settle: float = 0.15,
             for step in steps:
                 wait = start + step.at / 1000 - time.monotonic()
                 if wait > 0:
-                    time.sleep(wait)
+                    board.sleep(wait)
                 if step.line != shown:           # un `type` son muchos pasos
                     shown = step.line
                     log(f"[{time.monotonic() - start:6.2f} s] línea {step.line}: {step.text}")

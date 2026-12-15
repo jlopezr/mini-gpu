@@ -111,6 +111,19 @@ class DeviceActionTest(unittest.TestCase):
         self.assertGreaterEqual(time.monotonic() - start, 0.24)
 
 
+    def test_el_servicio_se_atiende_mientras_el_guion_espera(self):
+        calls = []
+        start = time.monotonic()
+        run("@0 keyboard connect\n+200 key press A\n", service=lambda: calls.append(1) or False)
+        # Durante los 200 ms de espera, y no solo una vez.
+        self.assertGreater(len(calls), 20)
+        self.assertGreaterEqual(time.monotonic() - start, 0.19)
+
+    def test_sin_servicio_todo_sigue_igual(self):
+        fake, checks = run("@0 keyboard connect\n+0 key press A\n")
+        self.assertEqual(checks, 0)
+
+
 class MouseTest(unittest.TestCase):
     def test_click_cae_en_la_celda_aunque_el_puntero_estuviera_en_otro_sitio(self):
         for start in [(500, 100), (0, 0), (639, 479)]:

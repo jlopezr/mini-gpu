@@ -409,7 +409,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--script",
         default=None,
         metavar="GUION",
-        help="input: ejecuta un guion (tools/board_script.py) en vez de abrir la ventana",
+        help="input: ejecuta un guion (tools/board_script.py) en vez de abrir la ventana; con --fs sirve /pc durante el guion",
     )
     parser.add_argument(
         "--settle-ms",
@@ -796,11 +796,16 @@ def main() -> int:
             elif args.command == "input" and args.script is not None:
                 from tools import board_script
 
+                servicio = None
+                server = fs_server(args)
+                if server is not None:
+                    from tools.remote_fs import pump
+                    servicio = lambda: pump(client, server, serial_text)
                 try:
                     pasos = board_script.load(args.script)
                     comprobaciones = board_script.run(
                         client, pasos, home=not args.keep_pointer,
-                        settle=args.settle_ms / 1000)
+                        settle=args.settle_ms / 1000, service=servicio)
                 except (board_script.ScriptError, board_script.ScriptFailure,
                         OSError) as error:
                     raise MonitorError(str(error)) from None
