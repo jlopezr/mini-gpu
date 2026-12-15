@@ -162,8 +162,11 @@ class CPU:
         # construye SIEMPRE si no se pasa: es el unico dispositivo que toda
         # carpeta con juego de comandos tiene, asi que un programa que se
         # identifique tiene que poder probarse aqui sin montar nada.
+        # MEM_BASE/MEM_SIZE dicen lo que hay de verdad, como en la placa: crt0.s mira MEM_SIZE
+        # para saber si cabe el mini-shell residente en el ultimo MB (runtime/src/crt0.s).
         self.sysid = sysid if sysid is not None else SysIdDevice(
             folder=2, isa_profile=SIMULATOR_ISA_PROFILE,
+            mem_base=0, mem_size=memory_size,
             devices=declared_devices(serial=serial is not None,
                                      video=video is not None,
                                      input=input_device is not None,
