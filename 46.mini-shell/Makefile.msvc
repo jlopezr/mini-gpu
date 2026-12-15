@@ -57,12 +57,12 @@ RUNTIME_SRC = $(RT)\src\vfs.c $(RT)\src\vfs_sd.c $(RT)\src\sd.c $(RT)\fatfs\disk
 
 $(MINI_BIN): ms_unity_mini.c ms_main.c ms_fs_mini.c ms_fs.h $(TUI_SRC) $(TUI)\console_mini.c
 	@if not exist _build mkdir _build
-	$(PS) $(TOOLS)\mini-cc.ps1 ms_unity_mini.c $(RUNTIME_SRC) -D MINI_STDIO_FS -o $(MINI_BIN)
+	$(PS) $(TOOLS)\mini-cc.ps1 ms_unity_mini.c $(RUNTIME_SRC) -D MINI_STDIO_FS -D CRT_SHELL --base 0x01F00000 -o $(MINI_BIN)
 
 mini: $(MINI_BIN)
 
 mini-run: $(MINI_BIN)
-	$(PS) $(TOOLS)\run-board.ps1 --prototype 45 --program $(MINI_BIN)
+	$(PS) run_top.ps1 -Program $(MINI_BIN)
 
 clean:
 	-del /q $(TARGET) $(OBJDIR)\*.obj $(SCRIPT_EXE) 2>NUL

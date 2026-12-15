@@ -246,6 +246,7 @@ def build(program: Path, output: Path | None = None, board: bool = False,
     wrapper = wrapper_path(program, board, outdir)
     wrapper.write_text(
         "; generado por mini-cc\n" + (".define BOARD\n" if board else "")
+        + "".join(f".define {name}\n" for name in defines if name.isidentifier())   # los -D sin valor tambien valen para .ifdef
         + "".join(f'.include "{path.as_posix()}"\n' for path in (*startup, *compiled, *by_hand)) + blobs,
         encoding="utf-8")
     image = assemble_bytes(wrapper.read_text(encoding="utf-8"), wrapper.parent, wrapper.name,
