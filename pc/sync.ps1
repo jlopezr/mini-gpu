@@ -11,3 +11,8 @@ foreach ($src in Get-ChildItem (Join-Path $root '46.mini-shell\apps') -Filter *.
     & $cc $src.FullName -o (Join-Path $out $name)
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
+
+# mini-basic is a project of its own (31.mini-basic), not a single file of apps\: a unity build.
+$basic = Join-Path $root '31.mini-basic\mb_unity_mini.c'
+& $cc $basic -o (Join-Path $out 'BASIC.APP')
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
