@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 #include <minifs.h>
 #include "vfs.h"
 
@@ -37,30 +38,85 @@ static struct Mount mounts[MOUNTS];
 static struct VfsFile files[VFS_FILES];
 static int ready;
 
+/* El directorio actual: ruta absoluta sin barra final ("" es la raiz). Las rutas sin barra
+ * inicial cuelgan de aqui. Cada programa tiene el suyo; el mini-shell le deja el suyo en
+ * un bloque de memoria al lanzarlo (ver init). */
+static char cwd[PATH_SIZE];
+
+#define ENV_ADDRESS  0x01EFD000u    /* bloque que deja el mini-shell: "CWD1" y la ruta */
+#define ENV_MAGIC    0x31445743u
+#define SYSID_MEM_SIZE (*(volatile unsigned *)0x80000014u)
+#define ENV_MIN_MEMORY 0x02000000u  /* el bloque solo existe con 32 MiB de RAM */
+
 /* El runtime no trae strcpy. */
 static void copy(char *out, const char *text) {
     memcpy(out, text, strlen(text) + 1u);
 }
 
 static void init(void) {
+    volatile unsigned *env;
+    unsigned memory;
+    unsigned i;
+
     if (ready) return;
     ready = 1;
+    cwd[0] = '\0';
+    /* Una lectura de SYSTEM que se usa: mini-lcc elimina las que se descartan. */
+    memory = SYSID_MEM_SIZE;
+    if (memory >= ENV_MIN_MEMORY) {
+        env = (volatile unsigned *)ENV_ADDRESS;
+        if (env[0] == ENV_MAGIC) {
+            for (i = 0; i < PATH_SIZE - 1u && ((volatile char *)env)[4u + i] != '\0'; i++)
+                cwd[i] = ((volatile char *)env)[4u + i];
+            cwd[i] = '\0';
+            env[0] = 0u;            /* se consume: el siguiente programa no lo hereda por error */
+        }
+    }
     copy(mounts[0].point, "/sd");
     mounts[0].volume = &vfs_sd;
     copy(mounts[1].point, "/pc");
     mounts[1].volume = &vfs_pc;
 }
 
-/* Copia `path` como ruta absoluta y sin barras finales. -1 si no cabe. */
+/* `path` como ruta absoluta normalizada: las relativas cuelgan del directorio actual, y "." y
+ * ".." y las barras repetidas o finales se resuelven. La raiz queda como "". -1 si no cabe. */
 static int absolute(char *out, const char *path, unsigned room) {
-    unsigned length = strlen(path);
-    unsigned start = path[0] == '/' ? 0u : 1u;
+    char joined[PATH_SIZE];
+    const char *p;
+    const char *start;
+    unsigned length = 0;
+    unsigned size;
 
-    if (length + start >= room) return -1;
-    out[0] = '/';
-    copy(out + start, path);
-    length += start;
-    while (length != 0 && out[length - 1] == '/') out[--length] = '\0';
+    if (path[0] == '/') {
+        if (strlen(path) >= PATH_SIZE) return -1;
+        copy(joined, path);
+    } else {
+        if (strlen(cwd) + 1u + strlen(path) >= PATH_SIZE) return -1;
+        copy(joined, cwd);
+        joined[strlen(cwd)] = '/';
+        copy(joined + strlen(cwd) + 1u, path);
+    }
+    out[0] = '\0';
+    p = joined;
+    for (;;) {
+        while (*p == '/') p++;
+        start = p;
+        while (*p != '\0' && *p != '/') p++;
+        size = (unsigned)(p - start);
+        if (size == 0u) break;
+        if (size == 1u && start[0] == '.') continue;
+        if (size == 2u && start[0] == '.' && start[1] == '.') {
+            while (length != 0u && out[length - 1u] != '/') length--;
+            if (length != 0u) length--;
+            out[length] = '\0';
+            continue;
+        }
+        if (length + 1u + size >= room) return -1;
+        out[length++] = '/';
+        memcpy(out + length, start, size);
+        length += size;
+        out[length] = '\0';
+    }
     return 0;
 }
 
@@ -244,6 +300,33 @@ int closedir(DIR *dir) {
     result = dir->volume->dir_close((int)(dir - dirs));
     dir->volume = 0;
     return result;
+}
+
+/* Cambia el directorio actual. La carpeta tiene que existir (la raiz siempre). 0 o -1. */
+int chdir(const char *name) {
+    char full[PATH_SIZE];
+    DIR *dir;
+
+    init();
+    if (absolute(full, name, sizeof full) != 0) return -1;
+    if (full[0] != '\0') {
+        dir = opendir(full);
+        if (!dir) return -1;
+        closedir(dir);
+    }
+    copy(cwd, full);
+    return 0;
+}
+
+char *getcwd(char *buffer, size_t size) {
+    size_t length;
+
+    init();
+    length = cwd[0] == '\0' ? 1u : strlen(cwd);
+    if (!buffer || size <= length) return 0;
+    if (cwd[0] == '\0') copy(buffer, "/");
+    else copy(buffer, cwd);
+    return buffer;
 }
 
 int mkdir(const char *name) {
