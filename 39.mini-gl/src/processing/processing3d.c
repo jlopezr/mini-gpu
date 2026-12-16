@@ -7,13 +7,13 @@ static mgl_mat4_t projection, view, model;
 static mgl_mat4_t stack[P3D_MATRIX_STACK];
 static int depth;
 static int view_w, view_h;
-static mgl_mesh_t cube;
+static mgl_mesh_t cube, cube_face[6]; /* box() y boxColor() */
 /* hint(): test y escritura de profundidad. */
 static int depth_test = 1, depth_mask = 1, depth_sort;
 
-/* Cubo unidad centrado en el origen: 8 vértices, 12 triángulos. Con y hacia
-   abajo como en Processing; el orden de los índices da igual mientras no haya
-   culling. */
+/* Cubo unidad centrado en el origen: 8 vértices, 12 triángulos. Las caras van
+   en el orden BOX_* (6 índices cada una), antihorarias vistas desde fuera,
+   como las de un OBJ. */
 static const float cube_positions[8 * 3] = {
     -0.5f, -0.5f, -0.5f, 0.5f, -0.5f, -0.5f, 0.5f, 0.5f, -0.5f, -0.5f, 0.5f, -0.5f,
     -0.5f, -0.5f, 0.5f, 0.5f, -0.5f, 0.5f, 0.5f, 0.5f, 0.5f, -0.5f, 0.5f, 0.5f,
@@ -23,8 +23,8 @@ static const unsigned short cube_indices[36] = {
     1, 0, 3, 1, 3, 2, /* -z */
     5, 1, 2, 5, 2, 6, /* +x */
     0, 4, 7, 0, 7, 3, /* -x */
-    7, 6, 2, 7, 2, 3, /* +y */
     0, 1, 5, 0, 5, 4, /* -y */
+    7, 6, 2, 7, 2, 3, /* +y */
 };
 
 /* La cámara por defecto de Processing. La y hacia abajo de Processing es una
@@ -101,18 +101,68 @@ void hint(int which) {
     if (which == ENABLE_DEPTH_SORT || which == DISABLE_DEPTH_SORT) depth_sort = which == ENABLE_DEPTH_SORT;
 }
 
-/* La malla se crea la primera vez y se reutiliza; el tamaño va en la matriz. */
-void box(float side) {
+/* Las mallas se crean la primera vez y se reutilizan; el tamaño va en la
+   matriz. Con el descarte de las caras traseras como en shape(). */
+void box(float w, float h, float d) {
     mgl_mat4_t m;
     mgl_color_t c;
     if (!mgl_get_fill(&c)) return;
     if (!cube || mgl_mesh_info(cube, 0) != MGL_OK) /* mgl_resources_init la destruye */
         cube = mgl_create_mesh_copy(cube_positions, 8, cube_indices, 36);
     m = model;
-    mgl_mat4_scale_by(&m, side, side, side);
+    mgl_mat4_scale_by(&m, w, h, d);
     prepare(&m);
+    mgl_set_cull(MGL_CULL_FRONT);
     mgl_set_color(c);
     mgl_draw_mesh(cube); /* con cube == 0, MGL_ERR_HANDLE en el buffer */
+    mgl_set_cull(MGL_CULL_NONE);
+}
+
+/* Una cara como malla de 4 vértices: los índices a b c a c d del cubo. */
+static mgl_mesh_t face_mesh(int face) {
+    static const unsigned short quad[6] = {0, 1, 2, 0, 2, 3};
+    static const int corner[4] = {0, 1, 2, 5};
+    float xyz[4 * 3];
+    int i, k;
+    for (i = 0; i < 4; i++)
+        for (k = 0; k < 3; k++) xyz[3 * i + k] = cube_positions[3 * cube_indices[6 * face + corner[i]] + k];
+    return mgl_create_mesh_copy(xyz, 4, quad, 6);
+}
+
+/* Un DRAW_INDEXED por cara, así que las de atrás se descartan aquí, antes de
+   pagarlo: una cara se ve si la cámara (el origen en coordenadas de la vista)
+   está del lado de fuera de su plano. Vale porque los ejes de la caja siguen
+   siendo perpendiculares (translate, rotate* y scale uniforme). La vista de
+   size() solo traslada (look_at mirando hacia -z con y arriba): pasar a sus
+   coordenadas es sumar, sin multiplicar matrices. Las seis mallas se crean a
+   la vez, así que basta validar una. */
+void boxColor(float w, float h, float d, const Color colors[6]) {
+    static const int axis[6] = {2, 2, 0, 0, 1, 1};
+    static const int positive[6] = {1, 0, 1, 0, 0, 1};
+    mgl_mat4_t m;
+    float eye[3], toward[3], half[3];
+    int face, k, ready = 0;
+
+    m = model;
+    mgl_mat4_scale_by(&m, w, h, d);
+    for (k = 0; k < 3; k++) eye[k] = m.m[12 + k] + view.m[12 + k]; /* el centro, visto desde la cámara */
+    for (k = 0; k < 3; k++) {
+        const mgl_real_t *col = &m.m[4 * k];
+        toward[k] = col[0] * eye[0] + col[1] * eye[1] + col[2] * eye[2];
+        half[k] = 0.5f * (col[0] * col[0] + col[1] * col[1] + col[2] * col[2]);
+    }
+    if (!cube_face[0] || mgl_mesh_info(cube_face[0], 0) != MGL_OK) /* como el cubo */
+        for (face = 0; face < 6; face++) cube_face[face] = face_mesh(face);
+    for (face = 0; face < 6; face++) {
+        k = axis[face];
+        if ((positive[face] ? toward[k] : -toward[k]) + half[k] >= 0.0f) continue;
+        if (!ready) {
+            prepare(&m);
+            ready = 1;
+        }
+        mgl_set_color(color565(colors[face].r, colors[face].g, colors[face].b));
+        mgl_draw_mesh(cube_face[face]);
+    }
 }
 
 /* Las mallas de los PShape ya dibujados, por dirección del PShape. La malla lleva el color de cada vértice
@@ -199,7 +249,7 @@ void shape(const PShape *s) {
             }
         }
     }
-    if (s->cull) mgl_set_cull(MGL_CULL_NONE); /* box() y beginShape no descartan nada */
+    if (s->cull) mgl_set_cull(MGL_CULL_NONE); /* beginShape no descarta nada */
 }
 
 void disableStyle(const PShape *s) {
@@ -219,6 +269,7 @@ void resetShapes(void) {
         shape_mesh[i] = 0;
     }
     cube = 0;
+    for (i = 0; i < 6; i++) cube_face[i] = 0;
     processing3d_reset_memory();
 }
 

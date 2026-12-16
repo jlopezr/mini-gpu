@@ -19,12 +19,12 @@ void draw(void) {
     rotateY(angle);
     rotateX(angle * 0.4f);
     fill(60, 160, 255);
-    box(110);
+    box(110, 110, 110);
 
     rotateX(0.8f);
     rotateY(0.6f);
     fill(255, 90, 60);
-    box(95);
+    box(95, 95, 95);
 
     fill(255, 200, 0);
     rect(0, height - 4, frameCount % width, 4);

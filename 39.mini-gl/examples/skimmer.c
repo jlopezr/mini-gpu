@@ -20,8 +20,6 @@
    Uso: skimmer [-f frames] [-e K] [-o salida.ppm]   (plataforma 3D) */
 #include "processing3d.h"
 
-#define PI 3.14159265f
-#define TWO_PI 6.28318531f
 #define WORLD 3000.0f
 #define HALF_WORLD 1500.0f
 #define FOCAL 207.846f /* (height / 2) / tan(30°): la distancia de la cámara de Processing */
@@ -839,7 +837,10 @@ static void draw_world(void) {
         if (shells[i].life && place_object(shells[i].x, shells[i].h, shells[i].z, 4.0f)) {
             if (shells[i].enemy) fill(255, 70, 50);
             else fill(255, 240, 150);
-            box(shells[i].enemy ? 3 : 2);
+            {
+                float s = shells[i].enemy ? 3 : 2;
+                box(s, s, s);
+            }
             popMatrix();
         }
     for (i = 0; i < MAX_DEBRIS; i++)
@@ -847,7 +848,7 @@ static void draw_world(void) {
             rotateY(debris[i].life * 0.3f);
             rotateX(debris[i].life * 0.2f);
             fill565(debris[i].color);
-            box(3);
+            box(3, 3, 3);
             popMatrix();
         }
 }

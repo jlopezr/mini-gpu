@@ -17,8 +17,6 @@
    Uso: tanks [-f frames] [-e K] [-o salida.ppm]   (plataforma 3D) */
 #include "processing3d.h"
 
-#define PI 3.14159265f
-#define TWO_PI 6.28318531f
 #define WORLD 2400.0f
 #define HALF_WORLD 1200.0f
 #define FOCAL 207.846f /* (height / 2) / tan(30°): la distancia de la cámara de Processing */
@@ -596,7 +594,7 @@ static void draw_world(void) {
         if (shells[i].life && place_object(shells[i].x, SHELL_Y, shells[i].z, 4.0f)) {
             if (shells[i].enemy) fill(255, 90, 50);
             else fill(255, 240, 140);
-            box(4);
+            box(4, 4, 4);
             popMatrix();
         }
     for (i = 0; i < MAX_DEBRIS; i++)
@@ -604,7 +602,7 @@ static void draw_world(void) {
             rotateY(debris[i].life * 0.3f);
             rotateX(debris[i].life * 0.2f);
             fill565(debris[i].color);
-            box(3);
+            box(3, 3, 3);
             popMatrix();
         }
 }

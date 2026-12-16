@@ -1,6 +1,4 @@
-/* Cubo giratorio con una cara de cada color, como en Processing: box() es de
-   un solo color, así que las caras se dan una a una con beginShape(QUADS) y un
-   fill() antes de cada una. Las que quedan detrás las tapa el Z-buffer.
+/* Cubo giratorio con una cara de cada color, con boxColor().
    Uso: colored_cube [-f frames] [-e K] [-o salida.ppm]   (plataforma 3D) */
 #include "processing3d.h"
 
@@ -11,6 +9,15 @@ void setup(void) {
 }
 
 void draw(void) {
+    static const Color caras[6] = {
+        {230, 40, 40},  /* BOX_FRONT */
+        {40, 200, 60},  /* BOX_BACK */
+        {40, 90, 230},  /* BOX_RIGHT */
+        {240, 220, 40}, /* BOX_LEFT */
+        {220, 60, 220}, /* BOX_TOP */
+        {40, 220, 220}, /* BOX_BOTTOM */
+    };
+
     background(20, 20, 20);
 
     translate(160, 120, 0);
@@ -18,38 +25,7 @@ void draw(void) {
     rotateY(angle);
 
     noStroke();
-    beginShape(QUADS);
-    fill(230, 40, 40); /* +z, de frente */
-    vertex(-50, -50, 50);
-    vertex(50, -50, 50);
-    vertex(50, 50, 50);
-    vertex(-50, 50, 50);
-    fill(40, 200, 60); /* -z */
-    vertex(50, -50, -50);
-    vertex(-50, -50, -50);
-    vertex(-50, 50, -50);
-    vertex(50, 50, -50);
-    fill(40, 90, 230); /* +x */
-    vertex(50, -50, 50);
-    vertex(50, -50, -50);
-    vertex(50, 50, -50);
-    vertex(50, 50, 50);
-    fill(240, 220, 40); /* -x */
-    vertex(-50, -50, -50);
-    vertex(-50, -50, 50);
-    vertex(-50, 50, 50);
-    vertex(-50, 50, -50);
-    fill(40, 220, 220); /* +y, abajo (y hacia abajo, como en Processing) */
-    vertex(-50, 50, 50);
-    vertex(50, 50, 50);
-    vertex(50, 50, -50);
-    vertex(-50, 50, -50);
-    fill(220, 60, 220); /* -y, arriba */
-    vertex(-50, -50, -50);
-    vertex(50, -50, -50);
-    vertex(50, -50, 50);
-    vertex(-50, -50, 50);
-    endShape();
+    boxColor(100, 100, 100, caras);
 
     angle += 0.02f;
 }

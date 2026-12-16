@@ -10,6 +10,11 @@ mgl_u32 platform_keys[8];
 #define PLATFORM_BUFFERS 3
 #endif
 int platform_buffers = PLATFORM_BUFFERS;
+static void (*on_dragged)(void);
+
+void mouseDraggedFunc(void (*f)(void)) {
+    on_dragged = f;
+}
 
 /* frameBuffers(n), en setup(): 3 (por defecto) o 2. Otro valor se queda en 3. */
 void frameBuffers(int n) {
@@ -47,6 +52,7 @@ int platform_init(void *ram, int version) {
     frameCount = mouseX = mouseY = pmouseX = pmouseY = mousePressed = 0;
     keyPressed = key = keyCode = 0;
     platform_buffers = PLATFORM_BUFFERS;
+    on_dragged = 0;
     for (i = 0; i < 8; i++) platform_keys[i] = 0;
     return mgl_context_init(ram, version);
 }
@@ -54,6 +60,7 @@ int platform_init(void *ram, int version) {
 int platform_frame(mgl_u32 back, mgl_u32 front, void (*sketch)(void), void (*before_execute)(void)) {
     int r = mgl_context_begin(back, front);
     if (r != MGL_OK) return r;
+    if (on_dragged && mousePressed && (mouseX != pmouseX || mouseY != pmouseY)) on_dragged();
     sketch();
     return mgl_context_end(before_execute);
 }

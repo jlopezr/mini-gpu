@@ -3,10 +3,22 @@
 
 #include "minigl.h"
 
+/* Las constantes de Processing. */
+#define PI 3.14159265f
+#define HALF_PI 1.57079633f
+#define QUARTER_PI 0.785398163f
+#define TWO_PI 6.28318531f
+
 /* API Processing, deliberadamente delgada sobre MiniGL.
    Colores como en Arduino TFT y en la forma (r,g,b) de Processing: canales
    0..255, convertidos a RGB565. Las variantes *565 reciben RGB565 directo;
    color565() es la de Adafruit_GFX. */
+
+/* Un color de 8 bits por canal, para tablas como la de boxColor():
+     static const Color cesped = {143, 166, 133}; */
+typedef struct {
+    unsigned char r, g, b;
+} Color;
 
 mgl_color_t color565(int r, int g, int b);
 void background(int r, int g, int b);
@@ -60,6 +72,10 @@ extern int frameCount;
 extern int mouseX, mouseY, pmouseX, pmouseY, mousePressed;
 extern int keyPressed, key, keyCode;
 int keyIsDown(int k);
+/* El mouseDragged() de Processing: f se llama antes de draw() cuando el ratón se ha movido con un botón
+   pulsado. Se registra en setup() porque en C89 no hay funciones opcionales. 0 la quita. En host no se llama;
+   en MiniGPU el ratón se queda en los bordes de la pantalla, y contra un borde deja de haber movimiento. */
+void mouseDraggedFunc(void (*f)(void));
 
 #define CODED 0xFFFF
 #define UP 38 /* los keyCode de Processing (los de Java) */

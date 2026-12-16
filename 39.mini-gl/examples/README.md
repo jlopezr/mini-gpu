@@ -164,9 +164,10 @@ Notas sobre la API:
   MiniGPU (en el host no cambia): `mouseX`, `mouseY` (empiezan en el centro),
   `pmouseX`, `pmouseY` (los del frame anterior) y `mousePressed`; `keyPressed`
   mientras haya una tecla pulsada, y `key`, la última: su carácter, o `CODED` y
-  entonces `keyCode` es `UP`, `DOWN`, `LEFT` o `RIGHT`. No hay funciones de
-  evento (`keyPressed()` chocaría en C con la variable): un sketch mira si `key`
-  ha cambiado, como `paint`.
+  entonces `keyCode` es `UP`, `DOWN`, `LEFT` o `RIGHT`. La única función de
+  evento es la de arrastrar, que se registra en `setup()` con
+  `mouseDraggedFunc(f)`. Para las teclas no la hay (`keyPressed()` chocaría en
+  C con la variable): un sketch mira si `key` ha cambiado, como `paint`.
 - Para varias teclas a la vez (juegos), `keyIsDown(k)`, como en p5.js: `k` es un
   carácter (`'w'` y `'W'` son la misma tecla), `ENTER`, `ESC`… o `UP`, `DOWN`,
   `LEFT`, `RIGHT`. En MiniGPU lee el bitmap `KEY_STATE0..7` de INPUT; en SDL,

@@ -17,14 +17,23 @@
    - La matriz del modelo vuelve a la identidad al empezar cada draw().
      translate() y rotate*() la componen por la derecha (mgl_math.h): lo último
      que se llama es lo primero que se aplica al objeto.
-   - box(s) es un cubo de lado s centrado en el origen local, del color de
-     fill(). Con noFill() no se dibuja; el contorno (stroke) no se dibuja nunca.
+   - box(w, h, d) es del color de fill(). Con noFill() no se dibuja; el
+     contorno (stroke) no se dibuja nunca. Un cubo es box(s, s, s): C89 no
+     permite además box(s).
 
    size() tiene tres argumentos en un sketch 3D: es una macro, porque C89 no
    tiene sobrecarga, y size(w, h) sigue siendo la de los sketches 2D. */
 
 #include "processing.h"
 #include "mgl_math.h"
+
+/* sin(), cos() y sqrt() con los nombres de Processing, en float y con los
+   mismos bits en el host que en MiniGPU (mgl_math.h). Solo en sketches 3D: los
+   2D no enlazan mgl_math.c. Un fichero que incluya también <math.h> debe
+   hacerlo antes. */
+#define sin(a) mgl_sin(a)
+#define cos(a) mgl_cos(a)
+#define sqrt(a) mgl_sqrt(a)
 
 #define P2D 0
 #define P3D 1
@@ -51,7 +60,18 @@ void popMatrix(void);
    que deja size()). Dura hasta otro perspective() o size(). Con el Z-buffer de
    16 bits, cuanto más cerca el plano cercano, menos precisión a lo lejos. */
 void perspective(float fovy, float aspect, float z_near, float z_far);
-void box(float side);
+
+/* Cajas de w (en x), h (en y) y d (en z), centradas en el origen local. Las
+   dimensiones son positivas. Solo se pintan las caras de fuera. */
+void box(float w, float h, float d);
+/* Como box(), con un color por cara, en el orden BOX_*. No mira fill(). */
+#define BOX_FRONT 0  /* +z */
+#define BOX_BACK 1   /* -z */
+#define BOX_RIGHT 2  /* +x */
+#define BOX_LEFT 3   /* -x */
+#define BOX_TOP 4    /* -y: la y va hacia abajo */
+#define BOX_BOTTOM 5 /* +y */
+void boxColor(float w, float h, float d, const Color colors[6]);
 
 /* Un modelo ya convertido (tools/obj2shape.py lo genera a partir de un OBJ):
    como el PShape de loadShape("modelo.obj") en Processing, pero en un .h,

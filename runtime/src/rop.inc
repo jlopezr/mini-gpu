@@ -17,6 +17,20 @@ rop_submit_fill:
     ROPSUBMIT FILL
     JR R31
 
+    .globl rop_submit_fill_fenced
+rop_submit_fill_fenced:
+    LOAD R2, R1, 0
+    LOAD R3, R1, 4
+    ROPSET P0, R2, P1, R3
+    LOAD R2, R1, 8
+    LOAD R3, R1, 12
+    ROPSET P2, R2, P3, R3
+    LOAD R2, R1, 16
+    LOAD R3, R1, 20
+    ROPSET P4, R2, PMODE, R3
+    ROPSUBMIT.F FILL
+    JR R31
+
     .globl rop_submit_copy
 rop_submit_copy:
     LOAD R2, R1, 0

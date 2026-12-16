@@ -65,6 +65,8 @@ FP32 ?= 0
 # EXT=1: MIN/MAX y CLZ con las instrucciones EXT de la 38 (mgl_ext.h, intrínsecos de mini-lcc). Solo la 38.
 EXT ?= 0
 MG3 := build/minigpu/3d$(if $(filter 1,$(FIXED)),-fixed)$(if $(filter 1,$(FP32)),-fp32)$(if $(filter 1,$(EXT)),-ext)$(if $(filter 1,$(ROP)),-rop)
+# Con ROP=1, el envio de cada tramo al ROP va en ensamblador.
+MG3_ASM := $(if $(filter 1,$(ROP)),src/render/3d/rop_span.inc)
 MG3_DEFS := $(if $(filter 1,$(FIXED)),-D MGR_FIXED_GEOMETRY=1 -D MGR_FIXED_DEPTH=1) $(if $(filter 1,$(FP32)),--fp32) \
     $(if $(filter 1,$(EXT)),-D MGL_EXT=1) $(if $(filter 1,$(ROP)),-D MGR_USE_ROP=1)
 
@@ -79,7 +81,7 @@ SKETCHES = shapes pattern bounce trail paint
 #   make EXTRA_SKETCH_DIR=/ruta/absoluta EXTRA_SKETCHES="uno dos" sdl-uno
 EXTRA_SKETCHES ?=
 SKETCHES += $(EXTRA_SKETCHES)
-SKETCHES3D = rotating_cube boxes colored_cube tie_fighter x_wing tanks skimmer racer
+SKETCHES3D = rotating_cube boxes colored_cube tie_fighter x_wing tanks skimmer racer buildings
 
 # 2D: MiniGL + Processing + raster, con los renderers de las tres versiones.
 LIB = build/minigl.o build/processing.o build/raster.o build/gpu_renderer.o \
@@ -144,7 +146,7 @@ help:
 # ---------------------------------------------------------------------------
 
 # Un .o por .c, venga de la carpeta que venga (no hay dos .c con el mismo nombre).
-vpath %.c $(INCLUDE_DIRS) apps examples tests $(EXTRA_SKETCH_DIR)
+vpath %.c $(INCLUDE_DIRS) apps examples examples/buildings tests $(EXTRA_SKETCH_DIR)
 
 build:
 	mkdir -p build
@@ -267,8 +269,11 @@ $(MG)/%.bin: $(EXTRA_SKETCH_DIR)/%.c src/platform/minigpu.c $(MINIGPU_SRCS) $(HD
 	$(BUILD_C) src/platform/minigpu.c $< $(MINIGPU_SRCS) $(LIBC) $(INCLUDES) -D MGL_VERSION=$(MV) --output-dir $(MG)/$* -o $@
 endif
 # 3D: el renderer de referencia en la CPU de MiniGPU, con las mismas fuentes que en el host.
-$(MG3)/%.bin: examples/%.c src/platform/minigpu.c $(MINIGPU3D_SRCS) $(HDRS) $(LIBC_DEPS)
-	$(BUILD_C) src/platform/minigpu.c $< $(MINIGPU3D_SRCS) $(LIBC) $(INCLUDES) $(MG3_DEFS) --output-dir $(MG3)/$* -o $@
+$(MG3)/%.bin: examples/%.c src/platform/minigpu.c $(MINIGPU3D_SRCS) $(MG3_ASM) $(HDRS) $(LIBC_DEPS)
+	$(BUILD_C) src/platform/minigpu.c $< $(MINIGPU3D_SRCS) $(LIBC) $(MG3_ASM) $(INCLUDES) $(MG3_DEFS) --output-dir $(MG3)/$* -o $@
+# buildings tiene su carpeta (con el buildings.pde original).
+$(MG3)/buildings.bin: examples/buildings/buildings.c src/platform/minigpu.c $(MINIGPU3D_SRCS) $(MG3_ASM) $(HDRS) $(LIBC_DEPS)
+	$(BUILD_C) src/platform/minigpu.c $< $(MINIGPU3D_SRCS) $(LIBC) $(MG3_ASM) $(INCLUDES) $(MG3_DEFS) --output-dir $(MG3)/buildings -o $@
 
 # Las mismas tres órdenes para 2D ($(MG)) y 3D ($(MG3)); $(1) es la carpeta.
 # Ventana del simulador. Cada frame son millones de instrucciones.

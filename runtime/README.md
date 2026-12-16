@@ -73,7 +73,8 @@ error de ese tipo es asíncrono y aparece en el siguiente `rop_wait*`.
 `rop_submit_copy_fenced()` es la variante que hay que usar si la CPU acaba de
 escribir el origen: emite `ROPSUBMIT.F` y confirma esos `STORE` antes de que el
 ROP lea `src`. El `rop_submit_copy()` normal evita esa espera cuando el origen
-ya era visible para el ROP.
+ya era visible para el ROP. `rop_submit_fill_fenced()` es lo mismo para `FILL`:
+para rellenar memoria que la CPU acaba de escribir.
 
 ```c
 #include "rop.h"

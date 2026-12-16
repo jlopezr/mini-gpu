@@ -43,7 +43,6 @@
 #include "processing3d.h"
 #include "minigl3d.h" /* mgl_clear_depth */
 
-#define PI 3.14159265f
 #define FOCAL 207.846f /* (height / 2) / tan(30°): la distancia de la cámara de Processing */
 #define GW 24          /* casillas del mapa */
 #define GH 24

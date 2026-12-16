@@ -1,39 +1,56 @@
 #include "mgr_stages.h"
 
-#if defined(MGR_USE_ROP) && defined(__MINIGPU__)
+#if MGR_ROP
 #include "rop.h"
 static int rop_pending;
 
-int mgr_fragment_rop_begin(const mgr_fragment_t *f, mgl_s32 dz) {
+/* Lo que la CPU va a tocar despues de un trabajo del ROP sobre los mismos
+   buffers tiene que esperarlo (isa.md §7.5): por eso se llama a
+   mgr_fragment_rop_finish antes de cada escritura de la CPU. */
+void mgr_fragment_rop_begin(const mgr_fragment_t *f, mgl_s32 dz) {
     rop_config_t c;
-    if (!f->depth || (f->flags & (MGL_STATE_DEPTH_TEST | MGL_STATE_DEPTH_WRITE)) !=
-        (MGL_STATE_DEPTH_TEST | MGL_STATE_DEPTH_WRITE)) return 0;
-    c.color_base = (rop_u32)f->color; c.z_base = (rop_u32)f->depth;
-    c.color_stride = (rop_u32)(f->color_stride * 2); c.z_stride = (rop_u32)(f->depth_stride * 2);
-    c.color_value = f->fill; c.z_initial = 0; c.dx = (rop_u32)dz; c.dy = 0;
-    c.render_mode = ROP_Z_LT | ROP_MODE_WRITE_Z | ROP_MODE_WRITE_COLOR |
-        (MGR_DEPTH_FRAC << 8) | ROP_MODE_SAT;
+    unsigned int mode = f->depth ? f->flags & (MGL_STATE_DEPTH_TEST | MGL_STATE_DEPTH_WRITE) : 0U;
+    c.color_base = (rop_u32)f->color; c.color_stride = (rop_u32)(f->color_stride * 2);
+    c.color_value = f->fill; c.z_initial = 0; c.dy = 0;
+    if (mode) { /* test y escritura, solo test o solo escritura: lo mismo que mgr_fragment_span */
+        c.z_base = (rop_u32)f->depth; c.z_stride = (rop_u32)(f->depth_stride * 2);
+        c.dx = (rop_u32)dz;
+        c.render_mode = (mode & MGL_STATE_DEPTH_TEST ? ROP_Z_LT : ROP_Z_ALWAYS) |
+            (mode & MGL_STATE_DEPTH_WRITE ? ROP_MODE_WRITE_Z : 0) | ROP_MODE_WRITE_COLOR |
+            (MGR_DEPTH_FRAC << 8) | ROP_MODE_SAT;
+    } else { /* sin profundidad: solo color; la Z ni se lee ni se escribe */
+        c.z_base = c.color_base; c.z_stride = c.color_stride;
+        c.dx = 0;
+        c.render_mode = ROP_Z_ALWAYS | ROP_MODE_WRITE_COLOR;
+    }
     c.groups = ROP_CONFIG_BASES | ROP_CONFIG_STRIDES | ROP_CONFIG_COLOR | ROP_CONFIG_Z | ROP_CONFIG_MODE;
     rop_submit_config_fenced(&c);
     rop_pending = 1;
-    return 1;
 }
 
-void mgr_fragment_rop_span(const mgr_fragment_t *f, int y, int x0, int x1, mgl_s32 z) {
-    rop_span_compact_t s;
-    s.color_offset = (rop_u32)((y * f->color_stride + x0) * 2);
-    s.z_offset = (rop_u32)((y * f->depth_stride + x0) * 2);
-    s.pixels = (rop_u32)(x1 - x0); s.rows = 1; s.z_initial = (rop_u32)z;
-    s.mode = 0x1200; /* COMPACT + sustituye Z0 */
-    rop_submit_span_compact(&s);
-}
+/* mgr_fragment_rop_span esta en ensamblador: rop_span.inc. */
 
 void mgr_fragment_rop_finish(void) { if (rop_pending) { rop_wait_invalidate(); rop_pending = 0; } }
+
+/* Un buffer de 16 bits entero, con FILL. 0 si no se puede: FILL pide direccion,
+   ancho y stride multiplos de 16 bytes. */
+static int rop_clear(mgl_u16 *row, int width, int height, int stride, mgl_u16 value) {
+    rop_fill_t j;
+    if (width <= 0 || height <= 0 || ((rop_u32)row & 15U) || (width & 7) || (stride & 7)) return 0;
+    j.dst = (rop_u32)row;
+    j.bytes = (rop_u32)(width * 2);
+    j.rows = (rop_u32)height;
+    j.dst_stride = (rop_u32)(stride * 2);
+    j.pattern = value | (rop_u32)value << 16;
+    j.mode = 0;
+    rop_submit_fill_fenced(&j);
+    rop_pending = 1;
+    return 1;
+}
 #else
-int mgr_fragment_rop_begin(const mgr_fragment_t *f, mgl_s32 dz) { (void)f; (void)dz; return 0; }
-void mgr_fragment_rop_span(const mgr_fragment_t *f, int y, int x0, int x1, mgl_s32 z)
-{ (void)f; (void)y; (void)x0; (void)x1; (void)z; }
 void mgr_fragment_rop_finish(void) {}
+static int rop_clear(mgl_u16 *row, int width, int height, int stride, mgl_u16 value)
+{ (void)row; (void)width; (void)height; (void)stride; (void)value; return 0; }
 #endif
 
 /* Por píxel, en orden: profundidad (si hay buffer y está activa la prueba: pasa
@@ -53,6 +70,25 @@ void mgr_fragment_span(const mgr_fragment_t *f, int y, int x0, int x1, mgl_s32 z
     if (n <= 0) return;
     mode = f->depth ? f->flags & (MGL_STATE_DEPTH_TEST | MGL_STATE_DEPTH_WRITE) : 0U;
     if (!mode) {
+#ifdef __MINIGPU__
+        /* Los tramos largos (un suelo), dos píxeles por palabra y cuatro palabras por vuelta, como clear_buffer:
+           6 instrucciones cada 8 píxeles en vez de 32. En los cortos no compensa prepararlo. */
+        if (n >= 8) {
+            mgl_u32 pair = fill | (mgl_u32)fill << 16, *w;
+            if ((mgl_u32)c & 2U) {
+                *c++ = fill;
+                n--;
+            }
+            w = (mgl_u32 *)c;
+            for (; n >= 8; n -= 8, w += 4) {
+                w[0] = pair;
+                w[1] = pair;
+                w[2] = pair;
+                w[3] = pair;
+            }
+            c = (mgl_color_t *)w;
+        }
+#endif
         for (; n > 0; n--) *c++ = fill;
         return;
     }
@@ -130,10 +166,14 @@ static void clear_buffer(mgl_u16 *row, int width, int height, int stride, mgl_u1
 }
 
 void mgr_clear_color(const mgr_state_t *s, mgl_color_t c) {
+    if (rop_clear(s->color, s->width, s->height, s->color_stride, c)) return;
+    mgr_fragment_rop_finish();
     clear_buffer(s->color, s->width, s->height, s->color_stride, c);
 }
 
 void mgr_clear_depth(const mgr_state_t *s, mgl_u16 d) {
     if (!s->depth) return;
+    if (rop_clear(s->depth, s->width, s->height, s->depth_stride, d)) return;
+    mgr_fragment_rop_finish();
     clear_buffer(s->depth, s->width, s->height, s->depth_stride, d);
 }

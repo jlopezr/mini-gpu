@@ -2,13 +2,18 @@
    MiniGL + renderer) en varios ángulos, contra una proyección independiente en
    double; el command buffer de un frame de Processing; y reproducción de un
    command buffer guardado. */
+#include <math.h> /* antes que processing3d.h, que redefine sin() y cos() */
 #include "context3d.h"
 #include "mgl_bytes.h"
 #include "../examples/tie_fighter_shape.h"
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* La referencia va con los de math.h, en double, no con los de processing3d.h. */
+#undef sin
+#undef cos
+#undef sqrt
 
 static int failures;
 #define CHECK(c)                                                          \
@@ -31,7 +36,7 @@ static void draw_cube(float angle) {
     rotateY(angle);
     fill(255, 140, 40);
     noStroke();
-    box(100);
+    box(100, 100, 100);
 }
 
 static int render(float angle) {

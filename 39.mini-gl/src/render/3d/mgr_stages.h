@@ -130,6 +130,7 @@ void mgr_depth_plane(const mgr_window_vertex_t *a, const mgr_window_vertex_t *b,
 
 /* ---- fragment.c --------------------------------------------------------- */
 /* Lo que necesita la etapa de fragmentos para un dibujo: destino, estado y color. */
+/* rop_span.inc lee color_stride y depth_stride por su posicion (+8 y +12). */
 typedef struct {
     mgl_color_t *color;
     mgl_u16 *depth; /* 0: sin profundidad */
@@ -151,9 +152,16 @@ typedef struct {
 /* Los píxeles de x0 a x1 - 1 de la fila y (ya dentro del destino). z es la
    profundidad en x0 y dz lo que cambia por píxel. */
 void mgr_fragment_span(const mgr_fragment_t *f, int y, int x0, int x1, mgl_s32 z, mgl_s32 dz);
-/* Backend ROP opcional: solo Z16/C16, LESS, test+write. */
-int mgr_fragment_rop_begin(const mgr_fragment_t *f, mgl_s32 dz);
+/* Backend ROP opcional (ROP=1, solo en MiniGPU): Z16/C16 en los cuatro modos de test y escritura. Con el,
+   el rasterizador configura el ROP una vez por triangulo y le manda todos los tramos; sin el, usa
+   mgr_fragment_span. finish espera a lo pendiente antes de que la CPU toque los buffers. */
+#if defined(MGR_USE_ROP) && defined(__MINIGPU__)
+#define MGR_ROP 1
+void mgr_fragment_rop_begin(const mgr_fragment_t *f, mgl_s32 dz);
 void mgr_fragment_rop_span(const mgr_fragment_t *f, int y, int x0, int x1, mgl_s32 z);
+#else
+#define MGR_ROP 0
+#endif
 void mgr_fragment_rop_finish(void);
 
 void mgr_clear_color(const mgr_state_t *s, mgl_color_t c);

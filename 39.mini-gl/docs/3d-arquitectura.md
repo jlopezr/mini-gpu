@@ -112,14 +112,16 @@ escribe `background(20, 20, 20)`, como en el resto de MiniProcessing.
 La cámara es la de Processing: ojo en `(w/2, h/2, (h/2) / tan(30°))` mirando a `(w/2, h/2, 0)`, 60° de campo
 vertical, `near = ojo/10`, `far = ojo*10`. En `z = 0` una unidad es un píxel, con y hacia abajo. Esa y hacia
 abajo es una simetría, no un giro: se hace invirtiendo y en la proyección, como Processing (por eso las caras
-cambian de sentido de giro en pantalla; el cubo se dibuja sin culling). La matriz del modelo vuelve a la
+cambian de sentido de giro en pantalla; las cajas descartan las traseras). La matriz del modelo vuelve a la
 identidad al empezar cada `draw()`.
 
 Sin `lights()` Processing pinta un `box` de un solo color, y aquí igual: el cubo de `rotating_cube` es una
 silueta naranja con perspectiva. Para ver la profundidad, `boxes.c` dibuja dos cubos de colores que se cortan.
 
-`box()` es de un solo color, también en Processing. Para un color por cara, Processing da las caras con
-`beginShape(QUADS)` y un `fill()` antes de cada una, y aquí se hace igual. `endShape` copia los vértices a la
+`box(w, h, d)` es de un solo color, como en Processing. `boxColor(w, h, d, colores)` es una extensión: un
+`Color` por cara, en el orden `BOX_*`. Cada cara es una malla de 4 vértices y las traseras se descartan en la
+CPU antes de emitir su `DRAW_INDEXED`. Para figuras sueltas, las caras se dan con `beginShape(QUADS)` y un
+`fill()` antes de cada una: `endShape` copia los vértices a la
 **memoria de frame** de MiniGL (`mgl_create_mesh_frame`, que se vacía en cada `mgl_begin_frame`) y dibuja la
 malla por tramos de primitivas seguidas del mismo color: un `SET_COLOR` y un `DRAW_INDEXED` por tramo
 (`mgl_draw_mesh_range`, que desplaza la dirección de los índices). El contrato binario no cambia. El color es
@@ -209,7 +211,7 @@ comparar o sumar con ellos pasa por el runtime de `double`. En `mgl_math.c` y `r
 - **Sin blending** (el bit se rechaza), sin texturas, sin iluminación, un solo color por dibujo, sin atributos
   de vértice además de la posición.
 - **IMAGE (sprites 2D)** en el renderer 3D: rechazado, porque lleva un handle de V1 y no una dirección.
-- **MiniProcessing**: sin `pushMatrix`/`popMatrix`, `rotateZ`, `scale`, `box(w, h, d)`, `stroke` en 3D,
+- **MiniProcessing**: sin `pushMatrix`/`popMatrix`, `rotateZ`, `scale`, `stroke` en 3D,
   `background(gris)` de un argumento, `lights()` ni cámara configurable. `beginShape` solo con `TRIANGLES` y
   `QUADS`, hasta 256 vértices, color plano por primitiva.
 - **Aristas compartidas entre caras delanteras y traseras**: sin culling, en la arista de la silueta las dos

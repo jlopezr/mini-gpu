@@ -70,6 +70,9 @@ typedef struct {
 } rop_span_compact_t;
 
 void rop_submit_fill(const rop_fill_t *job);
+/* Igual que FILL, pero confirma antes los STORE de la CPU: para rellenar memoria
+   que la CPU acaba de escribir, sin que un STORE pendiente caiga despues. */
+void rop_submit_fill_fenced(const rop_fill_t *job);
 void rop_submit_copy(const rop_copy_t *job);
 /* Igual que COPY, pero confirma los STORE anteriores de la CPU antes de leer src. */
 void rop_submit_copy_fenced(const rop_copy_t *job);

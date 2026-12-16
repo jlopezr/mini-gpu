@@ -20,7 +20,7 @@ void draw(void) {
     fill(255, 140, 40);
     noStroke();
 
-    box(100);
+    box(100, 100, 100);
 
     angle += 0.02f;
 }

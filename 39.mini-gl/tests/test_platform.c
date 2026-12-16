@@ -43,12 +43,12 @@ static void two_boxes(void) {
     fill(255, 0, 0);
     pushMatrix();
     translate(160, 120, 60);
-    box(40);
+    box(40, 40, 40);
     popMatrix();
     if (hint_case == 2) hint(ENABLE_DEPTH_MASK);
     fill(0, 0, 255);
     translate(160, 120, -60);
-    box(40);
+    box(40, 40, 40);
     if (hint_case == 1) hint(ENABLE_DEPTH_TEST);
 }
 
@@ -81,6 +81,15 @@ static int count565(const mgl_color_t *p, mgl_color_t c) {
     return n;
 }
 #endif
+
+static int drags;
+
+static void dragged(void) {
+    drags++;
+}
+
+static void nothing(void) {
+}
 
 static void capture(void) {
     mgl_capture_t c;
@@ -170,6 +179,22 @@ int main(void) {
 #endif
         platform_shutdown();
         CHECK(platform_init(ram, v) == MGL_OK && !keyIsDown('w'));
+        /* mouseDraggedFunc: solo con un botón pulsado y el ratón en otro sitio; platform_init la quita. */
+        mouseDraggedFunc(dragged);
+        drags = 0;
+        mouseX = 5; /* movido sin pulsar */
+        CHECK(platform_frame(PLATFORM_FB_A, PLATFORM_FB_A, nothing, 0) == MGL_OK && drags == 0);
+        mousePressed = 1;
+        CHECK(platform_frame(PLATFORM_FB_A, PLATFORM_FB_A, nothing, 0) == MGL_OK && drags == 1);
+        pmouseX = 5; /* pulsado y quieto */
+        CHECK(platform_frame(PLATFORM_FB_A, PLATFORM_FB_A, nothing, 0) == MGL_OK && drags == 1);
+        mouseY = 7;
+        CHECK(platform_frame(PLATFORM_FB_A, PLATFORM_FB_A, nothing, 0) == MGL_OK && drags == 2);
+        platform_shutdown();
+        CHECK(platform_init(ram, v) == MGL_OK);
+        mousePressed = 1;
+        mouseX = 9;
+        CHECK(platform_frame(PLATFORM_FB_A, PLATFORM_FB_A, nothing, 0) == MGL_OK && drags == 2);
         platform_shutdown();
     }
     CHECK(captured == (last + 1) * 2);
