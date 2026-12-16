@@ -20,7 +20,7 @@ PASSES: dict[str, tuple[Pass, str]] = {}
 # sobraban (el `inline` deja funciones sin llamadas); `ssy` ve al final el CFG definitivo, `lanestack` comprueba los marcos definitivos, y `marks` (etiquetas del codigo expandido, para el perfil) va
 # detras de todo porque una etiqueta parte un bloque.
 DEFAULT_PASSES = [
-    "deadfuncs", "intrinsics", "kernelcalls", "kernels", "stackslots", "jumps", "boolean", "forward", "deadstores", "constprop", "dce",
+    "forceinline", "deadfuncs", "intrinsics", "kernelcalls", "kernels", "stackslots", "jumps", "boolean", "forward", "deadstores", "constprop", "dce",
     "copyprop", "dce", "retarget", "branches", "unreachable", "argblock", "dce", "cse", "copyprop", "dce", "strength", "dce", "licm", "dce", "strength", "dce", "noalias",
     "sharebase", "deadsaves", "inline", "stackslots", "leafregs", "copyprop", "dce", "retarget", "dce", "jumps", "unreachable", "deadsaves",
     "tailcalls", "unreachable", "deadfuncs", "invert", "ssy", "lanestack", "marks",

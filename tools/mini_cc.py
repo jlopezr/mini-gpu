@@ -75,6 +75,7 @@ SYMBOL_RE = re.compile(r"[A-Za-z_.$@][A-Za-z0-9_.$@]*")
 LABEL_RE = re.compile(r"^\s*([A-Za-z_.$@][A-Za-z0-9_.$@]*):")
 COMMON_RE = re.compile(r"^\s*\.(?:l?comm)\s+([A-Za-z_.$@][A-Za-z0-9_.$@]*)", re.IGNORECASE)
 COMPILER_LOCAL_RE = re.compile(r"^L\.\d+$")
+MINIOPT_NAME_RE = re.compile(r"^(\s*@miniopt\s+(?:volatile|const|inline)\s+)(\S+\s*)$")
 
 
 def scope_statics(plain: Path) -> None:
@@ -106,6 +107,9 @@ def scope_statics(plain: Path) -> None:
     out = []
     for line in lines:
         code, sep, comment = line.partition(";")
+        fact = MINIOPT_NAME_RE.match(comment) if not code.strip() else None
+        if fact:                                        # la marca nombra el simbolo: se renombra con el
+            comment = fact.group(1) + rename(fact.group(2))
         label = LABEL_RE.match(code)
         head = ""
         if label:                                       # `nombre:` y lo que siga en la linea

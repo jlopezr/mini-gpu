@@ -3504,5 +3504,59 @@ HALT
         self.assertEqual(final_registers(optimize(source), 0), expected)
 
 
+class ForceInlineTest(unittest.TestCase):
+    """`#pragma miniopt inline f` (rcc lo deja como `; @miniopt inline f`): cada `JAL` a f pasa a ser su cuerpo."""
+
+    PROGRAM = """\
+.text
+; @miniopt inline add5
+.globl main
+.align 4
+main:
+ADDI R30, R30, -32
+STORE R31, R30, 20
+MOVI R1, 1
+MOVI R2, 2
+MOVI R3, 3
+MOVI R4, 4
+MOVI R15, 5
+STORE R15, R30, 16
+JAL R31, add5
+ADD R16, R1, R0
+LOAD R31, R30, 20
+ADDI R30, R30, 32
+HALT
+.align 4
+add5:
+ADDI R30, R30, -16
+LOAD R15, R30, 16+16
+ADD R1, R1, R2
+ADD R1, R1, R3
+ADD R1, R1, R4
+ADD R1, R1, R15
+ADDI R30, R30, 16
+JR R31
+"""
+
+    def test_marked_function_is_expanded_without_its_unused_frame(self):
+        unit = parse_unit(self.PROGRAM, "p.s")
+        stats = {}
+        PASSES["forceinline"][0](unit, stats)
+        main = render_unit(unit).split("main:")[1].split("add5:")[0]
+        self.assertEqual(stats["forceinline.expanded"], 1)
+        self.assertNotIn("JAL", main)
+        self.assertNotIn("ADDI R30, R30, -16", main)
+        self.assertIn("LOAD R15, R30, 16", main)     # el quinto argumento, sin el marco del llamado
+
+    def test_result_is_the_same(self):
+        self.assertEqual(final_registers(self.PROGRAM, 0)[0], 15)
+        self.assertEqual(final_registers(optimize(self.PROGRAM), 0)[0], 15)
+
+    def test_unknown_name_is_an_error(self):
+        unit = parse_unit(self.PROGRAM.replace("inline add5", "inline add6"), "p.s")
+        with self.assertRaises(OptError):
+            PASSES["forceinline"][0](unit, {})
+
+
 if __name__ == "__main__":
     unittest.main()

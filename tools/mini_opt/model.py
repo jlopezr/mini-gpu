@@ -24,7 +24,7 @@ SYMBOL_RE = re.compile(r"[A-Za-z_.$@][A-Za-z0-9_.$@]*")
 #     ; @miniopt leafcall NOMBRE      un `JAL` a NOMBRE solo escribe R1-R6 (y el enlace): rutina de runtime escrita
 #                                     a mano, sin pila (u.lcc/runtime/softfloat_mini.s); quien la llama deja vivos
 #                                     sus temporales R7-R15 a traves de la llamada
-FACT_RE = re.compile(r"^\s*;\s*@miniopt\s+(volatile|const|leafcall)\s+(\S+)\s*$")
+FACT_RE = re.compile(r"^\s*;\s*@miniopt\s+(volatile|const|leafcall|inline)\s+(\S+)\s*$")
 # Dentro de una funcion, tras su etiqueta:
 #     ; @miniopt ret32                la funcion devuelve 32 bits o nada: sus `JR R31` leen R1 y no R2 (sin el
 #                                     hecho, un retorno puede ser de 64 bits en R1:R2)
@@ -133,6 +133,7 @@ class Unit:
     chunks: list = field(default_factory=list)   # Line o Function, en orden
     volatile: set[str] = field(default_factory=set)     # simbolos que lcc declaro `volatile` (`; @miniopt volatile`)
     const: set[str] = field(default_factory=set)        # objetos que lcc declaro `const` (`; @miniopt const`)
+    inline: set[str] = field(default_factory=set)       # funciones a expandir siempre (`#pragma miniopt inline f`)
 
     def functions(self) -> list[Function]:
         return [c for c in self.chunks if isinstance(c, Function)]
@@ -190,7 +191,7 @@ def parse_unit(source: str, path: str = "<entrada>") -> Unit:
                 from .isa import declare_leaf_call
                 declare_leaf_call(fact.group(2))
             else:
-                (unit.volatile if fact.group(1) == "volatile" else unit.const).add(fact.group(2))
+                {"volatile": unit.volatile, "const": unit.const, "inline": unit.inline}[fact.group(1)].add(fact.group(2))
             continue
         parsed = parse_line(raw)
         if alias is not None and parsed:

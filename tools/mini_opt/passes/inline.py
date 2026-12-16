@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import re
 
-from ..isa import BRANCHES, IMM2, LINK, LOADS, R3, STACK, STORES, WRITE_ONLY1, reg_of
+from ..isa import BRANCHES, IMM2, LINK, LOADS, R3, STACK, STORES, WRITE_ONLY1, number, reg_of
 from ..model import COMPILER_LOCAL_RE, SYMBOL_RE, Function, Line, OptError, Unit
 from ..registry import register_pass
 from .kernels import KERNEL_PREFIX
@@ -166,6 +166,34 @@ def whole_body(function: Function) -> list[Line] | str:
     return body
 
 
+def without_frame(body: list[Line]) -> list[Line]:
+    """El cuerpo sin su marco, si no lo usa: R30 solo aparece en el `ADDI` que lo abre, en los que lo cierran y como
+    base de accesos a lo del llamador (desplazamiento >= el marco: el quinto argumento en adelante), que se rebajan."""
+    instructions = [line for line in body if line.kind == "instr"]
+    first = instructions[0]
+    if first.op != "ADDI" or [reg_of(a) for a in first.args[:2]] != [STACK, STACK]:
+        return body
+    size = -(number(first.args[2]) or 0)
+    if size <= 0:
+        return body
+    out: list[Line] = []
+    for line in body:
+        if line.kind != "instr" or STACK not in [reg_of(a) for a in line.args]:
+            if line.kind == "instr" and line.op in ("JAL", "JALR"):
+                return body             # lo llamado vuelca sus argumentos en la base de este marco
+            out.append(line)
+            continue
+        if line.op == "ADDI" and [reg_of(a) for a in line.args[:2]] == [STACK, STACK] \
+                and number(line.args[2]) == (-size if line is first else size):
+            continue
+        offset = number(line.args[2]) if line.op in LOADS | STORES and len(line.args) == 3 else None
+        if offset is None or offset < size or reg_of(line.args[0]) == STACK or reg_of(line.args[1]) != STACK:
+            return body
+        out.append(Line("instr", "", op=line.op, args=[line.args[0], line.args[1], str(offset - size)],
+                        origin=line.origin))
+    return out
+
+
 def callees(function: Function) -> list[str]:
     return [line.args[1] for line in function.body
             if line.kind == "instr" and line.op == "JAL" and len(line.args) == 2 and reg_of(line.args[0]) == LINK]
@@ -194,6 +222,54 @@ def drop_link_saves(kernel: Function, stats: dict) -> None:
     kernel.body = [line for line in kernel.body if not is_link_save(line)]
     if len(kernel.body) != before:
         stats["kernelcalls.link_saves"] = stats.get("kernelcalls.link_saves", 0) + before - len(kernel.body)
+
+
+@register_pass("forceinline", "#pragma miniopt inline f: cada JAL a f pasa a ser el cuerpo entero de f")
+def pass_forceinline(unit: Unit, stats: dict) -> None:
+    """Sin limite de tamano y tambien con marco y llamadas dentro (como `kernelcalls`). Va al principio, para que los
+    pases que vienen detras limpien el prologo y las copias y vean el codigo en su sitio (`cse`, `licm`...)."""
+    if not unit.inline:
+        return
+    functions = {function.name: function for function in unit.functions()}
+    bodies: dict[str, list[Line]] = {}
+    for name in sorted(unit.inline):
+        if name not in functions:
+            raise OptError(f"{unit.path}: `#pragma miniopt inline {name}`: no hay ninguna funcion con ese nombre")
+        found = whole_body(functions[name])
+        if isinstance(found, str):
+            raise OptError(f"{unit.path}: no se puede expandir {name}: {found}")
+
+    def visit(name: str, chain: list[str]) -> None:
+        if name in chain:
+            cycle = " -> ".join(chain[chain.index(name):] + [name])
+            raise OptError(f"{unit.path}: no se puede expandir una recursion ({cycle})")
+        for callee in callees(functions[name]):
+            if callee in unit.inline:
+                visit(callee, chain + [name])
+
+    for name in sorted(unit.inline):
+        visit(name, [])
+
+    def expand(function: Function) -> None:
+        """Primero las marcadas que llama el cuerpo que se va a copiar, para copiarlo ya expandido."""
+        body: list[Line] = []
+        for line in function.body:
+            if not (line.kind == "instr" and line.op == "JAL" and len(line.args) == 2
+                    and reg_of(line.args[0]) == LINK and line.args[1] in unit.inline):
+                body.append(line)
+                continue
+            name = line.args[1]
+            if name not in bodies:
+                expand(functions[name])
+                bodies[name] = without_frame(whole_body(functions[name]))
+            body.extend(expansion(bodies[name], labels, line, name))
+            stats["forceinline.expanded"] = stats.get("forceinline.expanded", 0) + 1
+        function.body = body
+
+    labels = fresh_labels(unit)
+    for function in unit.functions():
+        if not function.opaque:
+            expand(function)
 
 
 @register_pass("kernelcalls", "__kernel_*: cada JAL pasa a ser el cuerpo entero de la funcion (la GPU no tiene JAL)")

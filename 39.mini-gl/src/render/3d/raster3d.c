@@ -1,5 +1,18 @@
 #include "mgr_stages.h"
 #include "mgl_ext.h"
+#if MGR_ROP
+#include "mini_rop.h"
+
+/* Un tramo, con un SPAN compacto (offsets en bytes sobre la CONFIG de mgr_fragment_rop_begin). Con intrinsecos y
+   expandida siempre, para que las cuatro instrucciones queden dentro del bucle de filas, sin llamada. */
+#pragma miniopt inline mgr_fragment_rop_span
+static void mgr_fragment_rop_span(const mgr_fragment_t *f, int y, int x0, int x1, mgl_s32 z) {
+    __mini_ropoff((unsigned)((y * f->color_stride + x0) * 2), (unsigned)((y * f->depth_stride + x0) * 2));
+    __mini_ropsize(x1 - x0, 1);
+    __mini_ropz((unsigned)z, 0x1200U); /* PMODE compacto */
+    __mini_ropspan();
+}
+#endif
 
 /* Cobertura con funciones de borde en enteros, escalar y determinista.
 
