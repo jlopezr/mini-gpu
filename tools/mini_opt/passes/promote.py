@@ -25,7 +25,7 @@ R5..R15 (y R1..R4 si el bucle no llama) que el bucle no nombra y que no llegan v
 from __future__ import annotations
 
 from ..flow import Block, build_cfg, dominators, live_in_blocks, liveness, natural_loops, predecessors
-from ..isa import LINK, LOADS, STACK, STORES, defs_uses, instr, number, reg_of
+from ..isa import LINK, LOADS, STACK, STORES, defs_uses, instr, number, reg_of, use_slots
 from ..model import Function, Line, Unit
 from ..registry import register_pass
 from .deadstores import analyse, is_local
@@ -105,6 +105,101 @@ def named_registers(blocks: list[Block], body: set[int]) -> set[int]:
             if line.op not in CALLS:
                 named |= set().union(*defs_uses(line))
     return named
+
+
+def is_move(line: Line) -> bool:
+    return line.op == "ADD" and len(line.args) == 3 and reg_of(line.args[2]) == 0 and reg_of(line.args[1]) != 0
+
+
+def transfer(same: set, line: Line) -> None:
+    """`same`: parejas de sitios (registro `int` o hueco `("s", k)`) que seguro valen lo mismo, tras `line`."""
+    if line.kind != "instr":
+        return
+    target = source = None
+    slot = slot_of(line)
+    if slot is not None and line.op == "LOAD":
+        target, source = reg_of(line.args[0]), ("s", slot)
+    elif slot is not None and line.op == "STORE":
+        target, source = ("s", slot), reg_of(line.args[0])
+    elif is_move(line):
+        target, source = reg_of(line.args[0]), reg_of(line.args[1])
+    killed = set(defs_uses(line)[0])
+    if slot is not None and line.op in STORES:
+        killed.add(("s", slot))
+    if target is not None and target == source:
+        return
+    equal = {source} | {x for pair in same if source in pair for x in pair} if source is not None else set()
+    for pair in [pair for pair in same if pair & killed]:
+        same.discard(pair)
+    if target is not None:
+        same.update(frozenset((target, x)) for x in equal - killed - {target})
+
+
+def mirrors(blocks: list[Block], body: set[int], header: int, cold: set[int], reg_live: list[set[int]],
+            slots: list[int]) -> dict[int, int]:
+    """Registros que en el bucle solo son una copia de uno de `slots` (p. ej. lo que deja `cse` para no releerlo):
+    cada escritura lo deja igual que el hueco y cada lectura ocurre cuando siguen iguales. {registro: hueco}.
+    Lo que el tramo raro haga con el registro por su cuenta no cuenta (es un temporal suyo), salvo que lea lo que le
+    llega del camino normal."""
+    preds = predecessors(blocks)
+    out: dict[int, set | None] = {b: None for b in body}
+
+    def entering(b: int) -> set:
+        known = [out[p] for p in preds[b] if p in body and out[p] is not None]
+        return set() if b == header or not known else set.intersection(*known)
+
+    changed = True
+    while changed:
+        changed = False
+        for b in sorted(body):
+            same = entering(b)
+            for line in blocks[b].lines:
+                transfer(same, line)
+            if same != out[b]:
+                out[b], changed = same, True
+
+    leaving = [s for b, s in exit_edges(blocks, body)] + [s for b in body - cold for s in blocks[b].succ if s in cold]
+    candidates = {r: set(slots) for r in range(5, 16) if r not in reg_live[header]
+                  and not any(r in reg_live[s] for s in leaving)}
+    seen: set[int] = set()
+    for b in sorted(body):
+        same = entering(b)
+        for line in blocks[b].lines:
+            if line.kind != "instr":
+                continue
+            named = set() if b in cold else {reg_of(a) for a in line.args} & candidates.keys()
+            defs, uses = defs_uses(line)
+            for r in named & uses:
+                rewritable = use_slots(line) or []
+                if not any(reg_of(line.args[i]) == r for i in rewritable) \
+                        or any(reg_of(a) == r for i, a in enumerate(line.args) if i and i not in rewritable):
+                    candidates[r] = set()
+                candidates[r] = {k for k in candidates[r] if frozenset((r, ("s", k))) in same}
+            transfer(same, line)
+            for r in named & defs:
+                slot = slot_of(line)
+                if not (is_move(line) or slot is not None and line.op == "LOAD"):
+                    candidates[r] = set()
+                candidates[r] = {k for k in candidates[r] if frozenset((r, ("s", k))) in same}
+                seen.add(r)
+    return {r: min(found, key=slots.index) for r, found in candidates.items() if found and r in seen}
+
+
+def drop_mirrors(blocks: list[Block], hot: set[int], copies: dict[int, str]) -> None:
+    """Quita las escrituras de cada copia y hace que sus lecturas usen el registro de la variable."""
+    for b in hot:
+        out: list[Line] = []
+        for line in blocks[b].lines:
+            if line.kind == "instr":
+                if line.op not in CALLS and line.args and reg_of(line.args[0]) in copies \
+                        and reg_of(line.args[0]) in defs_uses(line)[0]:
+                    continue
+                for i in use_slots(line) or []:
+                    register = reg_of(line.args[i])
+                    if register in copies:
+                        line.args[i] = copies[register]
+            out.append(line)
+        blocks[b].lines = out
 
 
 def exit_edges(blocks: list[Block], body: set[int]) -> list[tuple[int, int]]:
@@ -188,9 +283,15 @@ def promote_loop(blocks: list[Block], body: set[int], header: int, dom: list[set
     if any(line.kind == "instr" and line.op in CALLS for b in cold for line in blocks[b].lines):
         pool = [r for r in pool if r > 4]
     free = [r for r in pool if r not in named and r not in reg_live[header] and r != LINK]
+    # una copia de una variable que va a subir seguro (cabe en `free`) se funde con ella: su registro queda libre
+    spare = mirrors(blocks, body, header, cold, reg_live, chosen[:len(free)])
+    free += sorted(r for r in spare if r in pool and r not in free)
     slots = dict(zip(chosen, free))
     if not slots:
         return False
+    if spare:
+        drop_mirrors(blocks, hot, {r: f"R{slots[k]}" for r, k in spare.items()})
+        stats["promote.mirrors"] = stats.get("promote.mirrors", 0) + len(spare)
 
     def access(op: str, slot: int) -> Line:
         return instr(op, f"R{slots[slot]}", "R30", str(slot))

@@ -3653,6 +3653,15 @@ JR R31
         PASSES["promote"][0](unit, stats)
         return render_unit(unit), stats
 
+    def test_a_register_that_only_mirrors_a_variable_is_merged_with_it(self):
+        # R8 guarda una copia de `total` (como la que deja `cse` para no releerlo): sobra en cuanto `total` sube
+        source = self.PROGRAM.replace("STORE R15, R30, 20\nMOVI R13, 2",
+                                      "STORE R15, R30, 20\nADD R8, R15, R0\nADD R9, R8, R0\nMOVI R13, 2")
+        text, stats = self.promoted(source)
+        self.assertEqual(stats["promote.mirrors"], 2)
+        self.assertNotIn("ADD R8, R15, R0", text)
+        self.assertEqual(final_registers(text, 0)[0], 10)
+
     def test_loop_slots_move_to_registers_and_survive_the_call(self):
         text, stats = self.promoted(self.PROGRAM)
         self.assertEqual(stats["promote.slots"], 2)
