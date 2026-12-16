@@ -72,6 +72,16 @@ static void mgr_fragment_rop_span(const mgr_fragment_t *f, int y, int x0, int x1
             hi = -1;                                     \
     } while (0)
 
+/* El tramo [lo, hi] de la fila actual, respecto a x0: vacío si hi < lo. */
+#define ROW_SPAN()              \
+    do {                        \
+        lo = 0;                 \
+        hi = x1 - x0 - 1;       \
+        EDGE_SPAN(w0, step0);   \
+        EDGE_SPAN(w1, step1);   \
+        EDGE_SPAN(w2, step2);   \
+    } while (0)
+
 mgl_s32 mgr_raster_triangle(const mgr_window_vertex_t *a, const mgr_window_vertex_t *b,
     const mgr_window_vertex_t *c, const mgr_rect_t *clip, const mgr_fragment_t *f) {
     /* Cara: de frente es antihorario con y hacia arriba, es decir, área negativa aquí (y hacia abajo). */
@@ -89,7 +99,6 @@ mgl_s32 mgr_raster_triangle_area(const mgr_window_vertex_t *a, const mgr_window_
     const mgr_window_vertex_t *t;
     mgl_s32 minx, maxx, miny, maxy, x0, x1, y0, y1, x, y, start, px, py, step0, step1, step2;
     mgl_s32 w0, w1, w2, row0, row1, row2, lo, hi, n, covered = 0, zi, dzi = 0;
-    int ready = 0;
 #if MGR_FIXED_DEPTH
     /* El plano de profundidad en enteros (fixed.c); el recorrido de filas es el mismo de abajo. */
     mgr_depth_plane_t plane;
@@ -154,79 +163,83 @@ mgl_s32 mgr_raster_triangle_area(const mgr_window_vertex_t *a, const mgr_window_
     row1 = (a->x - c->x) * MGR_SUBPIXEL;
     row2 = (b->x - a->x) * MGR_SUBPIXEL;
 
-    for (y = y0; y < y1; y++) { /* py, el centro de la fila y, solo hace falta sin el recorrido incremental */
+    /* La primera fila con píxeles. Un triángulo que no cubre ningún centro (muchos de un modelo pequeño en
+       pantalla) se ahorra la preparación de abajo. py, el centro de la fila y, solo hace falta sin el recorrido
+       incremental. */
+    for (y = y0; y < y1; y++) {
         /* Dentro de las tres a la vez: un tramo, porque el triángulo es convexo. */
-        lo = 0;
-        hi = x1 - x0 - 1;
-        EDGE_SPAN(w0, step0);
-        EDGE_SPAN(w1, step1);
-        EDGE_SPAN(w2, step2);
-        start = x0 + lo;
-        x = x0 + hi + 1;
-        if (x > start) {
-            if (!ready) {
-                MINI_COLD();
-                /* La profundidad, al encontrar el primer píxel: un triángulo que no cubre ningún centro (muchos
-                   de un modelo pequeño en pantalla) se la ahorra. Mismos cálculos que antes del bucle. */
-                ready = 1;
+        ROW_SPAN();
+        if (hi >= lo) break;
+        w0 += row0;
+        w1 += row1;
+        w2 += row2;
+    }
+    if (y >= y1) return 0;
+
+    /* La profundidad y el ROP, una vez por triángulo y fuera del bucle de filas: así el bucle no carga con sus
+       llamadas, sus divisiones ni sus variables. */
 #if MGR_INCREMENTAL_DEPTH
-                /* Sin prueba ni escritura de profundidad (el modo DEPTH_SORT, el algoritmo del pintor), el
-                   plano no hace falta: fragment no mira z. Era lo más caro de un triángulo pequeño. */
-                if (!f->depth || !(f->flags & (MGL_STATE_DEPTH_TEST | MGL_STATE_DEPTH_WRITE))) {
-                    incremental = 1; /* depth_row, depth_dx, depth_dy y dzi se quedan a 0 */
-                } else {
+    /* Sin prueba ni escritura de profundidad (el modo DEPTH_SORT, el algoritmo del pintor), el
+       plano no hace falta: fragment no mira z. Era lo más caro de un triángulo pequeño. */
+    if (!f->depth || !(f->flags & (MGL_STATE_DEPTH_TEST | MGL_STATE_DEPTH_WRITE))) {
+        incremental = 1; /* depth_row, depth_dx, depth_dy y dzi se quedan a 0 */
+    } else {
 #endif
 #if MGR_FIXED_DEPTH
-                mgr_depth_plane(a, b, c, area, px, py0, x1 - x0, y1 - y0, &plane);
-                dzi = plane.dzi;
-                if (plane.incremental) {
-                    depth_row = plane.row;
-                    depth_dx = plane.dx;
-                    depth_dy = plane.dy;
-                    incremental = 1;
-                    depth_row += depth_dy * (y - y0); /* lo que habrían sumado las filas anteriores */
-                }
+    mgr_depth_plane(a, b, c, area, px, py0, x1 - x0, y1 - y0, &plane);
+    dzi = plane.dzi;
+    if (plane.incremental) {
+        depth_row = plane.row;
+        depth_dx = plane.dx;
+        depth_dy = plane.dy;
+        incremental = 1;
+        depth_row += depth_dy * (y - y0); /* lo que habrían sumado las filas anteriores */
+    }
 #else
-                /* Gradientes de z por unidad de 1/16 de píxel. */
-                fa = (mgl_real_t)area;
-                dz1 = b->z - a->z;
-                dz2 = c->z - a->z;
-                ga = (dz1 * (mgl_real_t)(c->y - a->y) - dz2 * (mgl_real_t)(b->y - a->y)) / fa;
-                gb = (dz2 * (mgl_real_t)(b->x - a->x) - dz1 * (mgl_real_t)(c->x - a->x)) / fa;
-                zf = ga * DEPTH_SCALE16;
+    /* Gradientes de z por unidad de 1/16 de píxel. */
+    fa = (mgl_real_t)area;
+    dz1 = b->z - a->z;
+    dz2 = c->z - a->z;
+    ga = (dz1 * (mgl_real_t)(c->y - a->y) - dz2 * (mgl_real_t)(b->y - a->y)) / fa;
+    gb = (dz2 * (mgl_real_t)(b->x - a->x) - dz1 * (mgl_real_t)(c->x - a->x)) / fa;
+    zf = ga * DEPTH_SCALE16;
 #if MGR_INCREMENTAL_DEPTH
-                gx = zf * 16.0f; /* antes de acotar zf */
+    gx = zf * 16.0f; /* antes de acotar zf */
 #endif
-                /* Acotado: en un span z no sale de [0, 1] salvo por redondeo, y así z + dz no desborda. */
-                if (zf > 33553920.0f) zf = 33553920.0f;
-                if (-zf > 33553920.0f) zf = -33553920.0f;
-                dzi = mgr_round(zf);
+    /* Acotado: en un span z no sale de [0, 1] salvo por redondeo, y así z + dz no desborda. */
+    if (zf > 33553920.0f) zf = 33553920.0f;
+    if (-zf > 33553920.0f) zf = -33553920.0f;
+    dzi = mgr_round(zf);
 
 #if MGR_INCREMENTAL_DEPTH
-                gy = gb * DEPTH_SCALE16 * 16.0f;
-                zrow = a->z + gb * (mgl_real_t)(py0 - a->y);
-                origin = ((zrow + ga * (mgl_real_t)(px - a->x)) * DEPTH_SCALE) * 16.0f;
-                extent = (gx < 0.0f ? -gx : gx) * (mgl_real_t)(x1 - x0) +
-                    (gy < 0.0f ? -gy : gy) * (mgl_real_t)(y1 - y0);
-                /* |origin| <= 2^29 y recorrido <= 2^28: queda margen para el
-                   redondeo de los incrementos y de la conversión final (+8). NaN e
-                   infinitos tampoco pasan estas comparaciones. */
-                if (extent <= 268435456.0f && origin <= 536870912.0f && -origin <= 536870912.0f) {
-                    depth_row = mgr_round(origin);
-                    depth_dx = mgr_round(gx);
-                    depth_dy = mgr_round(gy);
-                    incremental = 1;
-                    depth_row += depth_dy * (y - y0); /* lo que habrían sumado las filas anteriores */
-                }
+    gy = gb * DEPTH_SCALE16 * 16.0f;
+    zrow = a->z + gb * (mgl_real_t)(py0 - a->y);
+    origin = ((zrow + ga * (mgl_real_t)(px - a->x)) * DEPTH_SCALE) * 16.0f;
+    extent = (gx < 0.0f ? -gx : gx) * (mgl_real_t)(x1 - x0) +
+        (gy < 0.0f ? -gy : gy) * (mgl_real_t)(y1 - y0);
+    /* |origin| <= 2^29 y recorrido <= 2^28: queda margen para el
+       redondeo de los incrementos y de la conversión final (+8). NaN e
+       infinitos tampoco pasan estas comparaciones. */
+    if (extent <= 268435456.0f && origin <= 536870912.0f && -origin <= 536870912.0f) {
+        depth_row = mgr_round(origin);
+        depth_dx = mgr_round(gx);
+        depth_dy = mgr_round(gy);
+        incremental = 1;
+        depth_row += depth_dy * (y - y0); /* lo que habrían sumado las filas anteriores */
+    }
 #endif
 #endif /* MGR_FIXED_DEPTH */
 #if MGR_INCREMENTAL_DEPTH
-                }
+    }
 #endif
 #if MGR_ROP
-                mgr_fragment_rop_begin(f, dzi);
+    mgr_fragment_rop_begin(f, dzi);
 #endif
-            }
+
+    for (;;) { /* desde esa fila; lo y hi ya son los suyos */
+        start = x0 + lo;
+        x = x0 + hi + 1;
+        if (x > start) {
 #if MGR_INCREMENTAL_DEPTH
             if (incremental) {
                 depth_start = depth_row + depth_dx * (start - x0);
@@ -260,12 +273,14 @@ mgl_s32 mgr_raster_triangle_area(const mgr_window_vertex_t *a, const mgr_window_
 #endif
             covered += x - start;
         }
+        if (++y >= y1) break;
         w0 += row0;
         w1 += row1;
         w2 += row2;
 #if MGR_INCREMENTAL_DEPTH
         if (incremental) depth_row += depth_dy;
 #endif
+        ROW_SPAN();
     }
     return covered;
 }
