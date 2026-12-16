@@ -20,12 +20,13 @@ la pila y los registros que solo se nombran ahi tambien valen para promocionar: 
 
 Un hueco (una palabra a un desplazamiento fijo de R30) se puede promocionar en un bucle si todos sus accesos en el
 son `LOAD`/`STORE` de palabra marcados por lcc como un local no `volatile`, y esta por debajo de toda direccion de
-pila que la funcion calcule: asi nadie llega a el por un puntero, ni siquiera lo llamado. Los registros son los de
-R5..R15 (y R1..R4 si el bucle no llama) que el bucle no nombra y que no llegan vivos a el."""
+pila que la funcion calcule: asi nadie llega a el por un puntero, ni siquiera lo llamado. Los registros son, primero,
+los de R16..R29 que la funcion ya salva y que en el bucle no guardan nada (las llamadas no los pisan), y despues los
+de R5..R15 (y R1..R4 si el bucle no llama) que el bucle no nombra y que no llegan vivos a el."""
 from __future__ import annotations
 
 from ..flow import Block, build_cfg, dominators, live_in_blocks, liveness, natural_loops, predecessors
-from ..isa import LINK, LOADS, STACK, STORES, defs_uses, instr, number, reg_of, use_slots
+from ..isa import CALLEE_SAVED, LINK, LOADS, STACK, STORES, defs_uses, instr, number, reg_of, use_slots
 from ..model import Function, Line, Unit
 from ..registry import register_pass
 from .deadstores import analyse, is_local
@@ -241,25 +242,31 @@ def promote_loop(blocks: list[Block], body: set[int], header: int, dom: list[set
         stats["promote.cold_ignored"] = stats.get("promote.cold_ignored", 0) + 1
         return promote_loop(blocks, body, header, dom, limit, stats, use_marks=False)
     boundary = sum(frequency[b] / 2 for b, s in inner if s in cold)            # entrar y salir del tramo raro
-    chosen = []
-    for slot in sorted(gain, key=lambda k: (-gain[k], k)):
-        # lo que cuesta: guardar (si se escribe) y recuperar en cada llamada y en cada paso por el tramo raro
-        cost = (calls + boundary) * (2 if slot in stored else 1)
-        if slot in bad or gain[slot] <= cost:
-            continue
-        if slot in stored and any(slot in live[s] and points[(b, s)] is None for b, s in outer):
-            continue
-        chosen.append(slot)
     reg_live = live_in_blocks(blocks, liveness(blocks))
     named = named_registers(blocks, hot)
+    # R16..R29 que dentro del bucle y despues no guardan nada: la funcion ya los salva y restaura (si no, el `JR`
+    # los da por vivos) y las llamadas no los pisan, asi que ahi no hay que guardar nada alrededor
+    around_loop = set(reg_live[header]).union(*(reg_live[s] for _, s in exit_edges(blocks, body)))
+    kept = [r for r in CALLEE_SAVED if r not in named and r not in around_loop]
     pool = list(range(5, 16)) + ([] if hot_calls else [1, 2, 3, 4])
     if any(line.kind == "instr" and line.op in CALLS for b in cold for line in blocks[b].lines):
         pool = [r for r in pool if r > 4]
     free = [r for r in pool if r not in named and r not in reg_live[header] and r != LINK]
-    # una copia de una variable que va a subir seguro (cabe en `free`) se funde con ella: su registro queda libre
-    spare = mirrors(blocks, body, header, cold, reg_live, chosen[:len(free)])
+
+    def pays(slot: int, per_call: float) -> bool:
+        # lo que cuesta: guardar (si se escribe) y recuperar en cada paso por el tramo raro y en cada llamada
+        return gain[slot] > (per_call + boundary) * (2 if slot in stored else 1)
+
+    usable = [slot for slot in sorted(gain, key=lambda k: (-gain[k], k))
+              if slot not in bad
+              and not (slot in stored and any(slot in live[s] and points[(b, s)] is None for b, s in outer))]
+    preserved = [slot for slot in usable if pays(slot, 0.0)][:len(kept)]
+    temporary = [slot for slot in usable if slot not in preserved and pays(slot, calls)]
+    # una copia de una variable que va a subir seguro (cabe) se funde con ella: su registro queda libre
+    spare = mirrors(blocks, body, header, cold, reg_live, preserved + temporary[:len(free)])
     free += sorted(r for r in spare if r in pool and r not in free)
-    slots = dict(zip(chosen, free))
+    slots = dict(zip(preserved, kept))
+    slots.update(zip(temporary, free))
     if not slots:
         return False
     if spare:
@@ -275,8 +282,8 @@ def promote_loop(blocks: list[Block], body: set[int], header: int, dom: list[set
         after = set().union(*(live[s] for s in blocks[b].succ)) if blocks[b].succ else set()
         for line in reversed(blocks[b].lines):
             if line.kind == "instr" and line.op in CALLS:
-                kept = [k for k in slots if k in after]
-                around[id(line)] = ([k for k in kept if k in stored], kept)
+                lost = [k for k in slots if k in after and slots[k] not in CALLEE_SAVED]
+                around[id(line)] = ([k for k in lost if k in stored], lost)
             slot = slot_of(line)
             if slot is not None and line.op in LOADS:
                 after.add(slot)
@@ -318,6 +325,7 @@ def promote_loop(blocks: list[Block], body: set[int], header: int, dom: list[set
     for line in loads:
         insert_in_preheader(pre, line)
     stats["promote.slots"] = stats.get("promote.slots", 0) + len(slots)
+    stats["promote.preserved"] = stats.get("promote.preserved", 0) + len(preserved)
     stats["promote.loops"] = stats.get("promote.loops", 0) + 1
     return True
 

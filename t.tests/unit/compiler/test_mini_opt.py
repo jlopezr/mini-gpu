@@ -3661,6 +3661,18 @@ JR R31
         PASSES["promote"][0](unit, stats)
         return render_unit(unit), stats
 
+    def test_a_dead_preserved_register_needs_no_save_around_the_call(self):
+        # la funcion vuelve con `JR` y salva R27, que no usa: ahi cabe una variable y la llamada no la pisa
+        source = self.PROGRAM.replace("STORE R31, R30, 28\n", "STORE R31, R30, 28\nSTORE R27, R30, 24\n", 1)
+        source = source.replace("LOAD R31, R30, 28\n", "LOAD R31, R30, 28\nLOAD R27, R30, 24\n", 1)
+        source = source.replace("HALT\n", "JR R31\n", 1)
+        text, stats = self.promoted(source)
+        self.assertEqual(stats["promote.preserved"], 1)
+        before, after = text.split("JAL R31, trash")[0], text.split("JAL R31, trash")[1]
+        self.assertIn("R27", text.split("L.1:")[1])
+        self.assertNotIn("STORE R27", before.split("L.1:")[1])
+        self.assertNotIn("LOAD R27", after.split("L.3:")[0])
+
     def test_a_register_that_only_mirrors_a_variable_is_merged_with_it(self):
         # R8 guarda una copia de `total` (como la que deja `cse` para no releerlo): sobra en cuanto `total` sube
         source = self.PROGRAM.replace("STORE R15, R30, 20\nMOVI R13, 2",
