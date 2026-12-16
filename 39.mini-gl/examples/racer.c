@@ -1436,16 +1436,22 @@ static void build_props(void) {
             c = scenery_map[j][i];
             x = (i + 0.5f) * TILE;
             z = (j + 0.5f) * TILE;
-            if (c == 'T' || c == 't')
-                add_prop(x + (rnd() - 0.5f) * 16.0f, z + (rnd() - 0.5f) * 16.0f, rnd() * 2.0f * PI,
-                    0.8f + 0.5f * rnd(), 4.0f, c == 'T' ? &pine : &tree, PROP_TREE);
+            if (c == 'T' || c == 't') {
+                /* Cada rnd() en su sentencia: C no define el orden de los argumentos de una llamada, y gcc y
+                   mini-lcc los evaluan en orden distinto. */
+                float dx = rnd(), dz = rnd(), turn = rnd(), size = rnd();
+                add_prop(x + (dx - 0.5f) * 16.0f, z + (dz - 0.5f) * 16.0f, turn * 2.0f * PI, 0.8f + 0.5f * size,
+                    4.0f, c == 'T' ? &pine : &tree, PROP_TREE);
+            }
             else if (c == 'H')
                 add_prop(x, z, (float)(int)(rnd() * 4.0f) * PI * 0.5f, 1.0f, 13.0f, &house, PROP_HOUSE);
             else if (c == 'F')
                 add_prop(x, z, 0.0f, 1.0f, 9.0f, &lighthouse, PROP_LIGHTHOUSE);
-            else if (c == 'V')
-                add_prop(x + (rnd() - 0.5f) * 16.0f, z + (rnd() - 0.5f) * 16.0f, rnd() * 2.0f * PI, 1.0f, 7.0f,
+            else if (c == 'V') {
+                float dx = rnd(), dz = rnd(), turn = rnd();
+                add_prop(x + (dx - 0.5f) * 16.0f, z + (dz - 0.5f) * 16.0f, turn * 2.0f * PI, 1.0f, 7.0f,
                     &cow_down, PROP_COW);
+            }
             else if (c == 's' || c == 'E') /* junto a la carretera, de cara a ella */
                 for (d = 0; d < 4; d++)
                     if (is_road(i + step_x[d], j + step_z[d])) {
