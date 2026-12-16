@@ -39,6 +39,10 @@ INTRINSIC_STORES = {
     "__noalias_mark": "NOALIAS",            # `__noalias_mark = (int)p;` -> `NOALIAS Rp` (lo gasta y borra el pase noalias)
 }
 
+# `__cold_mark = 0;` (MINI_COLD) -> `COLD`, marca interna: lo que domina se ejecuta poco (la usa `promote` y la
+# borra `coldmarks` al final).
+INTRINSIC_STORES["__cold_mark"] = "COLD"
+
 # Las escrituras que llevan el valor escrito como operando de la instruccion que las sustituye.
 STORES_WITH_VALUE = {"__noalias_mark"}
 

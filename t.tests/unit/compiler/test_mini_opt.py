@@ -3655,6 +3655,28 @@ JR R31
         for source in (self.PROGRAM, text):
             self.assertEqual(final_registers(source, 0)[0], 10)     # 0 + 1 + 2 + 3 + 4
 
+    def test_cold_path_keeps_memory_and_lends_its_registers(self):
+        # la rama de la llamada, marcada como rara: ahi se usan R5..R15 como temporales y las variables van a memoria
+        source = self.PROGRAM.replace("JAL R31, trash", "COLD\n"
+            "; @miniopt alias local:main.total\nLOAD R5, R30, 20\n"
+            + "".join(f"MOVI R{r}, 7\n" for r in range(6, 13))
+            + "; @miniopt alias local:main.total\nSTORE R5, R30, 20\nJAL R31, trash")
+        text, stats = self.promoted(source)
+        self.assertEqual(stats["promote.slots"], 2)
+        cold = text.split("COLD")[1].split("L.2:")[0]
+        self.assertIn("LOAD R5, R30, 20", cold)                 # el tramo raro sigue leyendo la pila
+        self.assertEqual(cold.count("JAL"), 1)
+        clean = [line for line in text.splitlines() if line != "COLD"]
+        self.assertEqual(final_registers("\n".join(clean), 0)[0], 10)
+
+    def test_cold_mark_becomes_an_instruction_and_disappears_at_the_end(self):
+        source = (".text\n.globl main\nmain:\nLI R5, __cold_mark\nSTORE R0, R5, 0\nHALT\n"
+                  ".extern __cold_mark 4\n")
+        unit = parse_unit(source, "c.s")
+        PASSES["intrinsics"][0](unit, {})
+        self.assertIn("COLD", render_unit(unit))
+        self.assertNotIn("COLD", optimize(source))
+
     def test_volatile_slot_stays_in_memory(self):
         text, _ = self.promoted(self.PROGRAM.replace("local:main.total", "local:main.total volatile"))
         self.assertIn("LOAD R15, R30, 20", text)

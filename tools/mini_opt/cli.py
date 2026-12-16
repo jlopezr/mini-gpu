@@ -45,6 +45,8 @@ def optimize(source: str, passes: list[str] | None = None, path: str = "<entrada
         stats[key] = stats.get(key, 0) + count_instructions(unit) - before
     if "noalias" not in passes:
         PASSES["noalias"][0](unit, {})              # las marcas de `__noalias_mark` no son del ensamblador
+    if "coldmarks" not in passes:
+        PASSES["coldmarks"][0](unit, {})            # ni las de `__cold_mark`
     return render_unit(unit)
 
 

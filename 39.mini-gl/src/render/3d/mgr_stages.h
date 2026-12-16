@@ -20,6 +20,14 @@
 
 #include "mgr.h"
 
+/* MINI_COLD(): este camino se ejecuta poco. Para mini-opt (`promote`); no genera codigo. */
+#ifdef __MINIGPU__
+extern volatile int __cold_mark;
+#define MINI_COLD() (__cold_mark = 0)
+#else
+#define MINI_COLD() ((void)0)
+#endif
+
 /* ---- state.c ------------------------------------------------------------ */
 void mgr_state_reset(mgr_state_t *s);
 int mgr_state_target(mgr_state_t *s, const mgl_memory_t *m, const unsigned char *cmd);

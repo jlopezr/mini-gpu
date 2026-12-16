@@ -165,6 +165,7 @@ mgl_s32 mgr_raster_triangle_area(const mgr_window_vertex_t *a, const mgr_window_
         x = x0 + hi + 1;
         if (x > start) {
             if (!ready) {
+                MINI_COLD();
                 /* La profundidad, al encontrar el primer píxel: un triángulo que no cubre ningún centro (muchos
                    de un modelo pequeño en pantalla) se la ahorra. Mismos cálculos que antes del bucle. */
                 ready = 1;
@@ -236,6 +237,7 @@ mgl_s32 mgr_raster_triangle_area(const mgr_window_vertex_t *a, const mgr_window_
                 MGL_SET_MIN(depth_start, MGR_DEPTH_MAX * 16);
                 zi = (depth_start + 8) >> 4;
             } else {
+                MINI_COLD(); /* el plano no cabe en 32 bits: casi nunca */
 #endif
 #if MGR_FIXED_DEPTH
             depth_wide = plane.origin + plane.dx64 * (start - x0) + plane.dy64 * (y - y0);
