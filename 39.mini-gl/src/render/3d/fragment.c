@@ -28,8 +28,6 @@ void mgr_fragment_rop_begin(const mgr_fragment_t *f, mgl_s32 dz) {
     rop_pending = 1;
 }
 
-/* mgr_fragment_rop_span esta en ensamblador: rop_span.inc. */
-
 void mgr_fragment_rop_finish(void) { if (rop_pending) { rop_wait_invalidate(); rop_pending = 0; } }
 
 /* Un buffer de 16 bits entero, con FILL. 0 si no se puede: FILL pide direccion,

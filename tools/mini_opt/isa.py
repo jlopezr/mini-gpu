@@ -39,6 +39,10 @@ CALLEE_SAVED = tuple(range(16, 30))
 
 STACK, LINK = 30, 31
 
+# ROP (isa.md §7.5). ROPSET y ROPSUBMIT leen los registros que llevan entre sus operandos (`P0`, `PMODE` o `SPAN`
+# no lo son); escriben en el estado del ROP, asi que no son puras: ni se borran ni se mueven.
+ROP_READS = {"ROPSET", "ROPSUBMIT", "ROPSUBMIT.F"}
+
 
 def reg_of(arg: str) -> int | None:
     match = REGISTER_RE.match(arg.strip())
@@ -94,6 +98,10 @@ def _defs_uses(op: str, args: tuple[str, ...]) -> tuple[frozenset[int], frozense
         add(defs, regs[0])
     elif op in STORES or op in BRANCHES:
         add(uses, *regs[:2])
+    elif op in ROP_READS:
+        add(uses, *regs)
+    elif op == "ROPSTATUS":
+        add(defs, regs[0])
     elif op == "JAL":
         defs.update(LEAF_SAVED if args and args[-1].strip() in LEAF_CALLS else CALLER_SAVED)
         defs.add(LINK); add(defs, regs[0])
@@ -151,4 +159,6 @@ def use_slots(line: Line) -> list[int] | None:
         return [0, 1]
     if op in WRITE_ONLY1:
         return []
+    if op in ROP_READS:
+        return [i for i, arg in enumerate(line.args) if reg_of(arg) is not None]
     return None

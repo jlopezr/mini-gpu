@@ -130,7 +130,6 @@ void mgr_depth_plane(const mgr_window_vertex_t *a, const mgr_window_vertex_t *b,
 
 /* ---- fragment.c --------------------------------------------------------- */
 /* Lo que necesita la etapa de fragmentos para un dibujo: destino, estado y color. */
-/* rop_span.inc lee color_stride y depth_stride por su posicion (+8 y +12). */
 typedef struct {
     mgl_color_t *color;
     mgl_u16 *depth; /* 0: sin profundidad */
@@ -158,7 +157,16 @@ void mgr_fragment_span(const mgr_fragment_t *f, int y, int x0, int x1, mgl_s32 z
 #if defined(MGR_USE_ROP) && defined(__MINIGPU__)
 #define MGR_ROP 1
 void mgr_fragment_rop_begin(const mgr_fragment_t *f, mgl_s32 dz);
-void mgr_fragment_rop_span(const mgr_fragment_t *f, int y, int x0, int x1, mgl_s32 z);
+#include "mini_rop.h"
+/* Un tramo, con un SPAN compacto (offsets en bytes sobre la CONFIG de begin). Macro, y con intrinsecos, para que
+   las cuatro instrucciones queden dentro del bucle de filas, sin llamada. 0x1200: PMODE compacto. */
+#define mgr_fragment_rop_span(f, y, x0, x1, z) do { \
+        __mini_ropoff((unsigned)(((y) * (f)->color_stride + (x0)) * 2), \
+            (unsigned)(((y) * (f)->depth_stride + (x0)) * 2)); \
+        __mini_ropsize((x1) - (x0), 1); \
+        __mini_ropz((unsigned)(z), 0x1200U); \
+        __mini_ropspan(); \
+    } while (0)
 #else
 #define MGR_ROP 0
 #endif
