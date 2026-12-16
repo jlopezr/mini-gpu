@@ -3558,5 +3558,36 @@ JR R31
             PASSES["forceinline"][0](unit, {})
 
 
+class DeadLocalStoreTest(unittest.TestCase):
+    """`deadstores` borra la escritura de un local que nadie lee, y solo esa."""
+
+    def stores(self, body):
+        unit = parse_unit(".text\nf:\nADDI R30, R30, -32\n" + body + "\nADDI R30, R30, 32\nJR R31\n", "s.s")
+        PASSES["deadstores"][0](unit, {})
+        return [line for line in render_unit(unit).splitlines() if line.startswith("STORE")]
+
+    def test_unread_local_is_removed(self):
+        self.assertEqual(self.stores("; @miniopt alias local:f.x\nSTORE R1, R30, 8"), [])
+
+    def test_read_local_stays(self):
+        body = "; @miniopt alias local:f.x\nSTORE R1, R30, 8\nLOAD R2, R30, 8"
+        self.assertEqual(self.stores(body), ["STORE R1, R30, 8"])
+
+    def test_volatile_local_stays(self):
+        self.assertEqual(self.stores("; @miniopt alias local:f.x volatile\nSTORE R1, R30, 8"), ["STORE R1, R30, 8"])
+
+    def test_store_through_another_register_stays(self):
+        # MMIO: una direccion constante en un registro que no es R30
+        body = "LI R5, 2149580800\nSTORE R1, R5, 0\n; @miniopt alias unknown\nSTORE R1, R5, 4"
+        self.assertEqual(len(self.stores(body)), 2)
+
+    def test_untagged_store_stays(self):
+        self.assertEqual(self.stores("STORE R1, R30, 0"), ["STORE R1, R30, 0"])      # un argumento saliente
+
+    def test_local_whose_address_is_taken_stays(self):
+        body = "; @miniopt alias local:f.a\nSTORE R1, R30, 12\nADDI R1, R30, 8"
+        self.assertEqual(self.stores(body), ["STORE R1, R30, 12"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-"""Stores a los huecos de argumentos entrantes que nadie lee
+"""Stores a la pila que nadie lee: huecos de argumentos entrantes y locales
 
     STORE R1, R30, 32        (con un marco de 32 bytes: el hueco de R1 esta en el marco del llamador)
 
@@ -11,9 +11,13 @@ parametros del llamador, que el destino puede pisar--, un `STORE` ahi sobra cuan
     imm >= n: `va_start`, `&param`);
   - R30 solo cambia con el ajuste canonico del marco, y no se usa de otra forma que no se sepa seguir.
 
-Por debajo del marco no se toca nada: ahi estan el area saliente --que lee el destino de la llamada, aunque
-esta funcion no la lea--, los guardados y los locales. Es una condicion de toda la funcion: no necesita
-CFG ni liveness. Los helpers de ABI privada no se tocan."""
+Por debajo del marco estan juntos el area saliente --que lee el destino de la llamada, aunque esta funcion no
+la lea--, los guardados y los locales. Solo se distinguen estos ultimos, por la marca de lcc
+(`; @miniopt alias local:F.x`): un `STORE` a un local no `volatile` sobra si ninguna instruccion lee esa palabra y
+esta por debajo de toda direccion de pila que la funcion calcule (un array o un struct se recorre hacia arriba desde
+la suya). `forward` deja muchos asi: la escritura de una variable que despues solo se usa desde un registro.
+
+Es una condicion de toda la funcion: no necesita CFG ni liveness. Los helpers de ABI privada no se tocan."""
 from __future__ import annotations
 
 from ..isa import LOADS, STACK, STORES, defs_uses, number, reg_of
@@ -25,10 +29,10 @@ EVERYTHING = 1 << 30
 
 
 def analyse(instructions, frame: int):
-    """(palabras leidas, direccion de area de parametros mas baja que se calcula), o None si la funcion
-    no se puede analizar."""
+    """(palabras leidas, direccion de area de parametros mas baja que se calcula, direccion de pila mas baja que se
+    calcula), o None si la funcion no se puede analizar."""
     loaded: set[int] = set()
-    home_floor = EVERYTHING
+    home_floor = address_floor = EVERYTHING
     for line in instructions:
         written, read = defs_uses(line)
         if STACK in written:
@@ -52,14 +56,20 @@ def analyse(instructions, frame: int):
             amount = number(args[2])
             if amount is None:
                 return None
+            address_floor = min(address_floor, amount)
             if amount >= frame:
                 home_floor = min(home_floor, amount)
             continue
         return None
-    return loaded, home_floor
+    return loaded, home_floor, address_floor
 
 
-@register_pass("deadstores", "STORE a un hueco de argumentos entrantes que nadie lee: se borra")
+def is_local(line) -> bool:
+    """Escribe un local de C (no un argumento saliente ni un guardado, que lcc no marca asi) y no es `volatile`."""
+    return bool(line.alias) and line.alias.startswith("local:") and not line.alias.endswith(" volatile")
+
+
+@register_pass("deadstores", "STORE a un local o a un hueco de argumentos entrantes que nadie lee: se borra")
 def pass_deadstores(unit: Unit, stats: dict) -> None:
     for function in unit.functions():
         if function.opaque:
@@ -71,14 +81,16 @@ def pass_deadstores(unit: Unit, stats: dict) -> None:
         found = analyse(instructions, frame)
         if found is None:
             continue
-        loaded, home_floor = found
+        loaded, home_floor, address_floor = found
         dead = set()
         for line in instructions:
-            if line.op != "STORE" or len(line.args) != 3 or reg_of(line.args[1]) != STACK:
+            if line.op not in STORES or len(line.args) != 3 or reg_of(line.args[1]) != STACK:
                 continue
             offset = number(line.args[2])
-            if (offset is not None and offset % 4 == 0 and frame <= offset < home_floor
-                    and offset not in loaded and reg_of(line.args[0]) != STACK):
+            if offset is None or reg_of(line.args[0]) == STACK or offset & ~3 in loaded:
+                continue
+            if ((line.op == "STORE" and offset % 4 == 0 and frame <= offset < home_floor)
+                    or (is_local(line) and 0 <= offset < min(frame, address_floor))):
                 dead.add(id(line))
         if dead:
             function.body = [line for line in function.body if id(line) not in dead]
