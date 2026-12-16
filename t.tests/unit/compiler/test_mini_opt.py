@@ -693,6 +693,29 @@ JR R31
 """
 
 
+class LicmKeptTest(unittest.TestCase):
+    """`licmkept`: constantes fuera de un bucle con llamada, a un registro preservado que la funcion salva."""
+
+    PROGRAM = (".text\nf:\nADDI R30, R30, -16\nSTORE R27, R30, 0\nSTORE R31, R30, 4\nMOVI R16, 0\nBRA L.2\n"
+               "L.1:\nMOVI R8, 100\nADD R1, R16, R8\nLOAD R9, R17, 0\nADD R1, R1, R9\nJAL R31, g\n"
+               "ADDI R16, R16, 1\nL.2:\nBLT R16, R18, L.1\nLOAD R27, R30, 0\nLOAD R31, R30, 4\n"
+               "ADDI R30, R30, 16\nJR R31\n")
+
+    def test_the_constant_leaves_and_the_load_stays(self):
+        stats = {}
+        out = lines_of(optimize(self.PROGRAM, ["licmkept"], stats=stats))
+        before, loop = out[:out.index("BRA L.2")], out[out.index("L.1:"):]
+        self.assertIn("MOVI R27, 100", before)
+        self.assertIn("ADD R1, R16, R27", loop)
+        self.assertIn("LOAD R9, R17, 0", loop)              # lo llamado puede escribir ahi
+
+    def test_without_a_saved_register_nothing_moves(self):
+        source = self.PROGRAM.replace("STORE R27, R30, 0\n", "").replace("LOAD R27, R30, 0\n", "")
+        stats = {}
+        optimize(source, ["licmkept"], stats=stats)
+        self.assertEqual(stats.get("licm.registers", 0), 0)
+
+
 class LicmNestedTest(unittest.TestCase):
     """Un bucle que tiene otro dentro tambien saca lo suyo: lo que el interior deja en su preheader sigue siendo
     invariante para el exterior si nada de lo que lo calcula cambia en el."""

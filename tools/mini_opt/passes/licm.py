@@ -466,10 +466,19 @@ def pass_argblock(unit: Unit, stats: dict) -> None:
     hoist(unit, stats, only_args=True)
 
 
-def hoist(unit: Unit, stats: dict, only_args: bool) -> None:
+@register_pass("licmkept", "como `licm`, con los R16..R29 que hayan sobrado, tambien en bucles con llamadas")
+def pass_licm_kept(unit: Unit, stats: dict) -> None:
+    """Va detras de `promote`, que rinde mas por registro y elige primero. Las llamadas no pisan R16..R29, asi que
+    aqui un bucle con `JAL` no estorba; de el no sale ninguna carga que no sea de un objeto `const`, porque lo
+    llamado puede escribir en memoria. Los que la funcion no salva quedan fuera solos: el `JR` los da por vivos."""
+    hoist(unit, stats, only_args=False, kept_only=True)
+
+
+def hoist(unit: Unit, stats: dict, only_args: bool, kept_only: bool = False) -> None:
     provable = None
     for function in unit.functions():
-        if function.opaque or (only_args and not function.name.startswith(KERNEL_PREFIX)):
+        if (function.opaque or (only_args and not function.name.startswith(KERNEL_PREFIX))
+                or (kept_only and function.name.startswith(KERNEL_PREFIX))):    # en un kernel ya los usa `licm`
             continue
         blocks = build_cfg(function)
         if len(blocks) < 2:
@@ -492,11 +501,14 @@ def hoist(unit: Unit, stats: dict, only_args: bool) -> None:
         # primero los temporales, luego los de argumentos y el enlace (la vida de registros dice cuando
         # estan libres: R1/R2 al retornar, R31 hasta su `JR`), y en un kernel los preservados sin uso
         allowed = list(range(5, 16)) + [1, 2, 3, 4, 31] + (list(range(16, 30)) if kernel else [])
+        if kept_only:
+            allowed = list(range(16, 30))
         tags = None if only_args else access_tags(blocks)
         # de dentro afuera: lo que el bucle interior deja en su preheader esta en el cuerpo del exterior, y si
         # tampoco cambia alli (las constantes, la base de una tabla, 4 * lane) sube otra vez
         for header, body in sorted(loops.items(), key=lambda item: (len(item[1]), item[0])):
-            if any(l.kind == "instr" and l.op in ("JAL", "JALR") for b in body for l in blocks[b].lines):
+            calls = any(l.kind == "instr" and l.op in ("JAL", "JALR") for b in body for l in blocks[b].lines)
+            if calls and not kept_only:
                 continue
             pre = preheader(blocks, header, body)
             if pre is None:
@@ -505,7 +517,7 @@ def hoist(unit: Unit, stats: dict, only_args: bool) -> None:
             cold = frozenset(b for b in body if dom[b] & marked) - {header}
             before = stats.get("licm.removed", 0)
             licm_loop(blocks, body, header, pre, allowed, stats, frozenset() if only_args else readonly,
-                      arg_block=kernel, only_args=only_args, volatile=frozenset(unit.volatile), tags=tags, cold=cold,
+                      arg_block=kernel, only_args=only_args, volatile=frozenset(unit.volatile), tags=None if calls else tags, cold=cold,
                       frequency=block_frequency(blocks, body, header, dom))
             if stats.get("licm.removed", 0) > before:
                 stats["licm.loops"] = stats.get("licm.loops", 0) + 1
