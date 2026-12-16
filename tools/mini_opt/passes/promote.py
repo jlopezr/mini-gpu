@@ -30,11 +30,10 @@ from ..model import Function, Line, Unit
 from ..registry import register_pass
 from .deadstores import analyse, is_local
 from .kernels import KERNEL_PREFIX
-from .licm import insert_in_preheader, marked_blocks, preheader
+from .licm import block_frequency, insert_in_preheader, marked_blocks, preheader
 from .tailcalls import frame_size
 
 CALLS = ("JAL", "JALR")
-COLD_WEIGHT = 0.01          # de cada salto, lo que se supone que va hacia un bloque marcado
 UNCONDITIONAL = ("BRA", "JR", "EXIT", "HALT", "TRAP")
 
 
@@ -65,32 +64,6 @@ def slot_live_in(blocks: list[Block]) -> list[set[int]]:
             if live != live_in[block.index]:
                 live_in[block.index], changed = live, True
     return live_in
-
-
-def block_frequency(blocks: list[Block], body: set[int], header: int, dom: list[set[int]]) -> dict[int, float]:
-    """Veces que se ejecuta cada bloque por vuelta del bucle, repartiendo a partes iguales en cada salto (menos a
-    los bloques marcados como raros)."""
-    marked = marked_blocks(blocks, body)
-    weight = lambda b: COLD_WEIGHT if b in marked else 1.0
-    preds = predecessors(blocks)
-    forward = {b: [p for p in preds[b] if p in body and b not in dom[p]] for b in body}
-    frequency = {header: 1.0}
-
-    def visit(b: int, pending: set[int]) -> float:
-        if b not in frequency:
-            if b in pending:                        # un ciclo irreducible: da igual cuanto valga
-                return 0.0
-            pending.add(b)
-            total = 0.0
-            for p in forward[b]:
-                ways = sum(weight(s) for s in blocks[p].succ if s in body) or 1.0
-                total += visit(p, pending) * weight(b) / ways
-            frequency[b] = total
-        return frequency[b]
-
-    for b in sorted(body):
-        visit(b, set())
-    return frequency
 
 
 def named_registers(blocks: list[Block], body: set[int]) -> set[int]:

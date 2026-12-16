@@ -635,6 +635,14 @@ class LicmTest(unittest.TestCase):
         self.assertFalse(any(l.startswith("MOVI R10") for l in loop), loop)
         self.assertFalse(any(l.endswith(", 100") for l in out[:out.index("L.1:")]), out)
 
+    def test_what_runs_more_often_gets_the_register_first(self):
+        # 100 esta escrito dos veces, cada una en media vuelta de media vuelta; 3, una vez en todas
+        body = ("MOVI R10, 3\nADD R11, R16, R10\nSTORE R11, R2, 0\nBEQ R1, R0, L.7\nBEQ R2, R0, L.7\n"
+                "MOVI R8, 100\nSTORE R8, R1, 0\nBEQ R3, R0, L.7\nMOVI R9, 100\nSTORE R9, R1, 4\nL.7:")
+        out, _ = self.licm(body)
+        hoisted = [l for l in out[:out.index("L.1:")] if l.startswith("MOVI R") and l.endswith((", 3", ", 100"))]
+        self.assertEqual([l.split(", ")[1] for l in hoisted], ["3", "100"], out)
+
     def test_a_computation_with_fixed_operands_leaves_too(self):
         out, _ = self.licm("MOVI R8, 3\nSHL R9, R1, R8\nADD R10, R16, R9\nSTORE R10, R2, 0")
         loop = out[out.index("L.1:"):]

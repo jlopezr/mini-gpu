@@ -43,6 +43,7 @@ from .noalias import Tags, access_tags, loop_stores_apart
 from .sharebase import split_address
 
 ENTRY = frozenset({0})                      # "la definicion de fuera del bucle"
+COLD_WEIGHT = 0.01          # de cada salto, lo que se supone que va hacia un bloque marcado
 
 # `--assume-noalias`: en un kernel, lo que se escribe por un puntero que llega por los argumentos no pisa lo que el
 # propio kernel lee por el nombre de una variable global. No se puede demostrar desde el ensamblador, asi que no
@@ -322,10 +323,12 @@ def is_zero(key: Key) -> bool:
     return key[0] in ("MOVI", "LI") and number(key[1][0]) == 0
 
 
-def choose_group(groups: dict[Key, list[Candidate]], free: list[int]) -> Key | None:
-    """Los ceros no gastan registro; despues, lo que mas veces se repite (si queda registro)."""
+def choose_group(groups: dict[Key, list[Candidate]], free: list[int], weight: dict[int, float]) -> Key | None:
+    """Los ceros no gastan registro; despues, lo que mas veces se ejecuta por vuelta (si queda registro).
+    `weight`: id(bloque) -> veces por vuelta."""
     zeros = [k for k in groups if is_zero(k)]
-    rest = sorted((k for k in groups if not is_zero(k)), key=lambda k: -len(groups[k]))
+    rest = sorted((k for k in groups if not is_zero(k)),
+                  key=lambda k: -sum(weight[id(block)] for block, _ in groups[k]))
     return next(iter(zeros + (rest if free else [])), None)
 
 
@@ -387,14 +390,41 @@ def marked_blocks(blocks: list[Block], body: set[int]) -> set[int]:
     return {b for b in body if any(line.kind == "instr" and line.op == "COLD" for line in blocks[b].lines)}
 
 
+def block_frequency(blocks: list[Block], body: set[int], header: int, dom: list[set[int]]) -> dict[int, float]:
+    """Veces que se ejecuta cada bloque por vuelta del bucle, repartiendo a partes iguales en cada salto (menos a
+    los bloques marcados como raros)."""
+    marked = marked_blocks(blocks, body)
+    weight = lambda b: COLD_WEIGHT if b in marked else 1.0
+    preds = predecessors(blocks)
+    forward = {b: [p for p in preds[b] if p in body and b not in dom[p]] for b in body}
+    frequency = {header: 1.0}
+
+    def visit(b: int, pending: set[int]) -> float:
+        if b not in frequency:
+            if b in pending:                        # un ciclo irreducible: da igual cuanto valga
+                return 0.0
+            pending.add(b)
+            total = 0.0
+            for p in forward[b]:
+                ways = sum(weight(s) for s in blocks[p].succ if s in body) or 1.0
+                total += visit(p, pending) * weight(b) / ways
+            frequency[b] = total
+        return frequency[b]
+
+    for b in sorted(body):
+        visit(b, set())
+    return frequency
+
+
 def licm_loop(blocks: list[Block], body: set[int], header: int, pre: Block, allowed: list[int],
               stats: dict, readonly: frozenset[str] = frozenset(), arg_block: bool = False,
               only_args: bool = False, volatile: frozenset[str] = frozenset(), tags: Tags | None = None,
-              cold: frozenset[int] = frozenset()) -> None:
+              cold: frozenset[int] = frozenset(), frequency: dict[int, float] | None = None) -> None:
     """Saca lo invariante de un bucle hasta que no quede nada que sacar o registros. Con `only_args`, solo el
     bloque de argumentos: `GETARG` y las cargas que lo leen. `tags`: la procedencia de cada acceso (`access_tags`,
     una vez por funcion), o None si no hay `__noalias_mark`."""
     rare = {id(blocks[b]) for b in cold}
+    weight = {id(blocks[b]): (frequency or {}).get(b, 1.0) for b in body}
     base_loads_ok = ((lambda line: invariant_load_ok(line, pre, readonly, arg_block))
                      if readonly or arg_block else None)
     while True:
@@ -410,7 +440,7 @@ def licm_loop(blocks: list[Block], body: set[int], header: int, pre: Block, allo
         # lo que solo esta en tramos raros no se saca: ahorraria poco y el registro hace falta (promote va detras)
         groups = {k: v for k, v in groups.items() if is_zero(k) or any(id(block) not in rare for block, _ in v)}
         free = free_registers(blocks, body, header, allowed, live_in)
-        key = choose_group(groups, free)
+        key = choose_group(groups, free, weight)
         if key is None:
             return
         move_group(key, groups[key], facts, pre, free, stats, tags)
@@ -475,7 +505,8 @@ def hoist(unit: Unit, stats: dict, only_args: bool) -> None:
             cold = frozenset(b for b in body if dom[b] & marked) - {header}
             before = stats.get("licm.removed", 0)
             licm_loop(blocks, body, header, pre, allowed, stats, frozenset() if only_args else readonly,
-                      arg_block=kernel, only_args=only_args, volatile=frozenset(unit.volatile), tags=tags, cold=cold)
+                      arg_block=kernel, only_args=only_args, volatile=frozenset(unit.volatile), tags=tags, cold=cold,
+                      frequency=block_frequency(blocks, body, header, dom))
             if stats.get("licm.removed", 0) > before:
                 stats["licm.loops"] = stats.get("licm.loops", 0) + 1
         function.body = [line for block in blocks for line in block.lines]
