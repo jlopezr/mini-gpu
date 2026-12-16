@@ -88,7 +88,7 @@ placa 36 (lanzar con `RUN`, ciclos de CPU reales).
   pila que lcc monta para guardar y restaurar registros preservados, que a un kernel no le
   sirve (nadie recibe esos registros de vuelta). Solo si el kernel usa la pila de verdad (un
   array local, un derrame) fija la de su lane (`__gpu_stack`, 512 bytes por lane). Además cambia los desplazamientos con cantidad inmediata
-  (`SHLI`) por los de registro, que son los únicos que tiene la GPU, y da un error si el
+  (`SHLI`) por los de registro, que son los únicos que tiene la GPU para la que se compila (36), y da un error si el
   kernel usa una instrucción que la GPU no ejecuta.
 - **`GPU_RUN(nombre, warps, parámetros...)`** llama a `gpu_launch` (`runtime/src/gpu.c`), que rellena
   `p0`–`p3` del bloque de argumentos y llama a `gpu_run` de `runtime/src/gpu_runtime.inc` (el runtime de

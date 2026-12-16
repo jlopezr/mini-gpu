@@ -1,7 +1,7 @@
 """LICM (loop-invariant code motion): sacar de un bucle lo que no cambia en el
 
 lcc no hace nada entre bloques: la constante de una comparacion, el `MOVI` previo a cada
-desplazamiento (la GPU no tiene SHLI) o una cuenta con valores fijos se repiten en cada
+desplazamiento (los kernels no usan SHLI, ver `kernels.py`) o una cuenta con valores fijos se repiten en cada
 vuelta. Para cada bucle sin bucles dentro y sin llamadas, una instruccion pura cuyos operandos
 no se escriben en el bucle (una constante, `SHL t, a, c` con `a` y `c` fijos...) se calcula
 una vez en el preheader, en un registro que el bucle no usa, y se borra de dentro. Cada uso

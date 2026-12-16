@@ -29,7 +29,7 @@ modelo en Python):
 **El C cuesta lo mismo que el ensamblador en estos kernels**, con diferencias de entre el 0 y el
 2 %. El bucle interior es idéntico, seis instrucciones por vuelta en los dos: `SHL` más `ADD` para
 indexar, la carga o el almacenamiento, el incremento y el salto. En C el `MOVI` previo al `SHL`
-(la GPU no tiene `SHLI`) ocupa el sitio del `BGEU` de arriba del bucle de ensamblador, porque lcc
+(el simulador funcional de la GPU no tiene `SHLI`) ocupa el sitio del `BGEU` de arriba del bucle de ensamblador, porque lcc
 pone la condición abajo. Las cuatro o cinco instrucciones de más de la entrada se pagan una vez
 por lane.
 
@@ -59,7 +59,7 @@ pases nuevos son:
 - **`constprop`**: donde un registro vale una constante por todos los caminos, la instrucción que lo lee usa
   el inmediato: `MOVI R7, 256 ; SUB d, a, R7` pasa a `ADDI d, a, -256` (también `ADD`, `AND`, `OR`, `XOR`), y
   `SHL d, a, R9` con R9 = 1 pasa a `ADD d, a, a`. La constante deja de ocupar un registro, que es lo que
-  importa en un kernel: los saltos y los desplazamientos de la GPU no tienen inmediato, así que esas
+  importa en un kernel: en la GPU para la que se compila (36) los saltos y los desplazamientos no tienen inmediato, así que esas
   constantes se quedan. Hace además cuatro cosas más con lo mismo (ver `tools/README.md`): quita el `MOVI`/`LI`
   que recarga lo que el registro ya vale (lcc carga el `3` de cada `SHL` aunque no lo haya tocado), hace en el
   filtro las operaciones entre dos constantes, simplifica identidades (`x+0`, `x*1`, `x-x`...) y funde un `MUL`

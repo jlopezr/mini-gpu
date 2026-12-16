@@ -19,8 +19,8 @@ Ademas, con la misma informacion:
 - **identidades**: `x + 0`, `x - 0`, `x | 0`, `x ^ 0`, `x << 0`, `x * 1` y `x & -1` son una copia
   (`ADD d, x, R0`, que `copyprop` sabe seguir; si `d` es `x` se borra); `x * 0`, `x & 0`, `x - x` y
   `x ^ x` son un cero.
-- **`MUL` seguido de `SHL`**: `MUL d, a, K ; SHL d, d, S` es `MUL d, a, K << S`. La GPU no tiene `MULI`
-  ni `SHLI`, asi que la constante esta en un registro: se recarga con el valor ya desplazado justo
+- **`MUL` seguido de `SHL`**: `MUL d, a, K ; SHL d, d, S` es `MUL d, a, K << S`. La GPU no tiene `MULI`,
+  ni la de `GPU_ISA` tiene `SHLI`, asi que la constante esta en un registro: se recarga con el valor ya desplazado justo
   antes del `MUL` (si ese registro no se lee despues) y el `SHL` desaparece."""
 from __future__ import annotations
 

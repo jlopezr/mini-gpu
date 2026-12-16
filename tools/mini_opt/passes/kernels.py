@@ -5,7 +5,7 @@ preservados, retorna con `JR R31`, recibe los parametros en R1..R4 y tiene una p
 tiene nada de eso, asi que el pase deja solo lo que una lane necesita:
 
  - el retorno `JR R31` pasa a `EXIT` (una lane no vuelve a nadie);
- - `SHLI`/`SHRI`/`SARI` (que la GPU no tiene) pasan a `MOVI t,k ; SHL d,a,t` con un `t` libre;
+ - `SHLI`/`SHRI`/`SARI` (que la GPU de `GPU_ISA` no tiene) pasan a `MOVI t,k ; SHL d,a,t` con un `t` libre;
  - se borran los guardados y restauraciones de R16..R29 y, si nada mas usa la pila, el marco
    entero (en la GPU cada acceso a la pila es de una lane y no se coalesce);
  - al entrar, `GETARG` y un `LOAD` por parametro leen R1..R4 del bloque de argumentos del
@@ -123,7 +123,9 @@ def drop_frame(function: Function, stats: dict) -> bool:
 
 
 def expand_immediate_shifts(blocks: list[Block], where: str, stats: dict) -> None:
-    """La GPU solo tiene los desplazamientos con registro: `SHLI d,a,k` -> `MOVI t,k ; SHL d,a,t`."""
+    """`SHLI d,a,k` -> `MOVI t,k ; SHL d,a,t`: la GPU de `GPU_ISA` (36) solo tiene los desplazamientos con registro.
+    La capability `shift_immediate` la tienen el RTL GPU de la 37 y la 44 y el simulador por ciclos (25); el
+    funcional (11, el que usa la 32) no, y da ERROR_INVALID_ENCODING."""
     live_out = liveness(blocks)
     for block in blocks:
         i = 0

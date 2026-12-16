@@ -18,7 +18,7 @@ Aquí sí hay diferencia, a diferencia de los kernels de sistema. El bucle de ce
 instrucciones en C contra 14 en ensamblador**, y las seis de más son de tres clases, las tres de
 sacar del bucle lo que no cambia en él:
 
-- **`MOVI` + desplazamiento** (dos veces por celda): la GPU no tiene `SHLI`, y la constante (7, 2) se
+- **`MOVI` + desplazamiento** (dos veces por celda): los kernels se compilan sin `SHLI` (la GPU de la 36 no lo tiene), y la constante (7, 2) se
   vuelve a cargar en cada vuelta. En ensamblador está en un registro desde antes del bucle.
 - **`p += cstep` escalado a cada vuelta:** un `MOVI`, un `SHL` y un `ADD` donde el ensamblador tiene un
   `ADDI`, aunque `cstep` no cambia dentro del bucle.
