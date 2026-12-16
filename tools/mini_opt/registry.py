@@ -22,7 +22,7 @@ PASSES: dict[str, tuple[Pass, str]] = {}
 DEFAULT_PASSES = [
     "forceinline", "deadfuncs", "intrinsics", "kernelcalls", "kernels", "stackslots", "jumps", "boolean", "forward", "deadstores", "constprop", "dce",
     "copyprop", "dce", "retarget", "branches", "unreachable", "argblock", "dce", "cse", "copyprop", "dce", "strength", "dce", "licm", "dce", "strength", "dce", "noalias",
-    "sharebase", "deadstores", "deadsaves", "inline", "stackslots", "leafregs", "copyprop", "dce", "retarget", "dce", "jumps", "unreachable", "deadsaves",
+    "sharebase", "deadstores", "deadsaves", "inline", "stackslots", "leafregs", "promote", "copyprop", "dce", "retarget", "dce", "jumps", "unreachable", "deadsaves",
     "tailcalls", "unreachable", "deadfuncs", "invert", "ssy", "lanestack", "marks",
 ]
 

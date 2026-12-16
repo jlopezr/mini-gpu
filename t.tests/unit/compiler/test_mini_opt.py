@@ -3589,5 +3589,81 @@ class DeadLocalStoreTest(unittest.TestCase):
         self.assertEqual(self.stores(body), ["STORE R1, R30, 12"])
 
 
+class PromoteTest(unittest.TestCase):
+    """`promote`: las variables de pila de un bucle, a temporales libres, guardadas alrededor de las llamadas."""
+
+    # i y total viven en la pila; la llamada (una de cada vez que i == 2) pisa todos los temporales
+    PROGRAM = """\
+.text
+.globl main
+.align 4
+main:
+ADDI R30, R30, -32
+STORE R31, R30, 28
+; @miniopt alias local:main.i
+STORE R0, R30, 16
+; @miniopt alias local:main.total
+STORE R0, R30, 20
+MOVI R16, 5
+L.1:
+; @miniopt alias local:main.total
+LOAD R15, R30, 20
+; @miniopt alias local:main.i
+LOAD R14, R30, 16
+ADD R15, R15, R14
+; @miniopt alias local:main.total
+STORE R15, R30, 20
+MOVI R13, 2
+BNE R14, R13, L.2
+JAL R31, trash
+L.2:
+; @miniopt alias local:main.i
+LOAD R14, R30, 16
+ADDI R14, R14, 1
+; @miniopt alias local:main.i
+STORE R14, R30, 16
+BLT R14, R16, L.1
+L.3:
+; @miniopt alias local:main.total
+LOAD R16, R30, 20
+LOAD R31, R30, 28
+ADDI R30, R30, 32
+HALT
+.align 4
+trash:
+MOVI R5, 99
+MOVI R6, 99
+MOVI R7, 99
+MOVI R8, 99
+JR R31
+"""
+
+    def promoted(self, source):
+        unit = parse_unit(source, "p.s")
+        stats = {}
+        PASSES["promote"][0](unit, stats)
+        return render_unit(unit), stats
+
+    def test_loop_slots_move_to_registers_and_survive_the_call(self):
+        text, stats = self.promoted(self.PROGRAM)
+        self.assertEqual(stats["promote.slots"], 2)
+        loop = text.split("L.1:")[1].split("BLT")[0]
+        before, after = loop.split("JAL R31, trash")
+        self.assertEqual(before.count("LOAD"), 0)               # el camino normal ya no toca la pila
+        self.assertEqual(before.count("STORE"), 2)              # se guardan para la llamada
+        self.assertEqual(after.split("L.2:")[0].count("LOAD"), 2)
+        for source in (self.PROGRAM, text):
+            self.assertEqual(final_registers(source, 0)[0], 10)     # 0 + 1 + 2 + 3 + 4
+
+    def test_volatile_slot_stays_in_memory(self):
+        text, _ = self.promoted(self.PROGRAM.replace("local:main.total", "local:main.total volatile"))
+        self.assertIn("LOAD R15, R30, 20", text)
+
+    def test_slot_whose_address_is_taken_stays_in_memory(self):
+        source = self.PROGRAM.replace("MOVI R16, 5", "ADDI R5, R30, 20\nMOVI R16, 5")
+        text, _ = self.promoted(source)
+        self.assertIn("LOAD R15, R30, 20", text)
+
+
 if __name__ == "__main__":
     unittest.main()
