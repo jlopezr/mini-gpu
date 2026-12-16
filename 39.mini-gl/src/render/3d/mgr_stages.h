@@ -95,6 +95,15 @@ typedef struct {
 #define MGR_FIXED_DEPTH 0
 #endif
 
+/* mgl_round para las llamadas calientes del renderer: v tiene que ser finito y caber en un int (sin las
+   comprobaciones de NaN ni la saturación). Solo se acorta con FP32; con float por software no ahorra nada.
+   Definido en viewport.c y expandido en cada llamada. */
+#if defined(__MINIGPU__) && defined(MGL_FP32)
+mgl_s32 mgr_round(mgl_real_t v);
+#else
+#define mgr_round(v) mgl_round(v)
+#endif
+
 /* División de perspectiva y viewport. v debe estar dentro del volumen (w > 0). */
 void mgr_viewport_map(const mgr_state_t *s, const mgl_vec4_t *v, mgr_window_vertex_t *out);
 

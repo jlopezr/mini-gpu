@@ -382,12 +382,19 @@ def marked_load_ok(line: Line, tags: Tags, blocks: list[Block], body: set[int], 
     return loop_stores_apart(blocks, body, tags, line)
 
 
+def marked_blocks(blocks: list[Block], body: set[int]) -> set[int]:
+    """Los bloques del bucle con `__cold_mark`: lo que domina cada uno se ejecuta poco."""
+    return {b for b in body if any(line.kind == "instr" and line.op == "COLD" for line in blocks[b].lines)}
+
+
 def licm_loop(blocks: list[Block], body: set[int], header: int, pre: Block, allowed: list[int],
               stats: dict, readonly: frozenset[str] = frozenset(), arg_block: bool = False,
-              only_args: bool = False, volatile: frozenset[str] = frozenset(), tags: Tags | None = None) -> None:
+              only_args: bool = False, volatile: frozenset[str] = frozenset(), tags: Tags | None = None,
+              cold: frozenset[int] = frozenset()) -> None:
     """Saca lo invariante de un bucle hasta que no quede nada que sacar o registros. Con `only_args`, solo el
     bloque de argumentos: `GETARG` y las cargas que lo leen. `tags`: la procedencia de cada acceso (`access_tags`,
     una vez por funcion), o None si no hay `__noalias_mark`."""
+    rare = {id(blocks[b]) for b in cold}
     base_loads_ok = ((lambda line: invariant_load_ok(line, pre, readonly, arg_block))
                      if readonly or arg_block else None)
     while True:
@@ -400,6 +407,8 @@ def licm_loop(blocks: list[Block], body: set[int], header: int, pre: Block, allo
         groups = invariant_groups(blocks, body, facts, live_in, loads_ok)
         if only_args:
             groups = {k: v for k, v in groups.items() if k[0] == "GETARG" or k[0] in LOADS}
+        # lo que solo esta en tramos raros no se saca: ahorraria poco y el registro hace falta (promote va detras)
+        groups = {k: v for k, v in groups.items() if is_zero(k) or any(id(block) not in rare for block, _ in v)}
         free = free_registers(blocks, body, header, allowed, live_in)
         key = choose_group(groups, free)
         if key is None:
@@ -435,7 +444,8 @@ def hoist(unit: Unit, stats: dict, only_args: bool) -> None:
         blocks = build_cfg(function)
         if len(blocks) < 2:
             continue
-        loops = natural_loops(blocks, dominators(blocks))
+        dom = dominators(blocks)
+        loops = natural_loops(blocks, dom)
         kernel = function.name.startswith(KERNEL_PREFIX)
         # los objetos `const` (lcc: `; @miniopt const`) no los escribe nadie, en cualquier funcion: escribirlos es
         # comportamiento indefinido. Un `volatile` nunca se saca.
@@ -461,9 +471,11 @@ def hoist(unit: Unit, stats: dict, only_args: bool) -> None:
             pre = preheader(blocks, header, body)
             if pre is None:
                 continue
+            marked = marked_blocks(blocks, body)
+            cold = frozenset(b for b in body if dom[b] & marked) - {header}
             before = stats.get("licm.removed", 0)
             licm_loop(blocks, body, header, pre, allowed, stats, frozenset() if only_args else readonly,
-                      arg_block=kernel, only_args=only_args, volatile=frozenset(unit.volatile), tags=tags)
+                      arg_block=kernel, only_args=only_args, volatile=frozenset(unit.volatile), tags=tags, cold=cold)
             if stats.get("licm.removed", 0) > before:
                 stats["licm.loops"] = stats.get("licm.loops", 0) + 1
         function.body = [line for block in blocks for line in block.lines]

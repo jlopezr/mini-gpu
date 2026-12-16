@@ -626,6 +626,15 @@ class LicmTest(unittest.TestCase):
         self.assertIn("ADD R9, R16, R5", loop)
         self.assertEqual(stats["licm.loops"], 1)
 
+    def test_what_is_only_in_a_cold_path_keeps_no_register(self):
+        body = ("BEQ R1, R0, L.7\nCOLD\nMOVI R8, 100\nADD R9, R16, R8\nSTORE R9, R1, 0\nL.7:\n"
+                "MOVI R10, 3\nADD R11, R16, R10\nSTORE R11, R2, 0")
+        out, stats = self.licm(body)
+        loop = out[out.index("L.1:"):]
+        self.assertIn("MOVI R8, 100", loop)                     # la rara se queda donde esta
+        self.assertFalse(any(l.startswith("MOVI R10") for l in loop), loop)
+        self.assertFalse(any(l.endswith(", 100") for l in out[:out.index("L.1:")]), out)
+
     def test_a_computation_with_fixed_operands_leaves_too(self):
         out, _ = self.licm("MOVI R8, 3\nSHL R9, R1, R8\nADD R10, R16, R9\nSTORE R10, R2, 0")
         loop = out[out.index("L.1:"):]

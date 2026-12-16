@@ -30,7 +30,7 @@ from ..model import Function, Line, Unit
 from ..registry import register_pass
 from .deadstores import analyse, is_local
 from .kernels import KERNEL_PREFIX
-from .licm import insert_in_preheader, preheader
+from .licm import insert_in_preheader, marked_blocks, preheader
 from .tailcalls import frame_size
 
 CALLS = ("JAL", "JALR")
@@ -65,10 +65,6 @@ def slot_live_in(blocks: list[Block]) -> list[set[int]]:
             if live != live_in[block.index]:
                 live_in[block.index], changed = live, True
     return live_in
-
-
-def marked_blocks(blocks: list[Block], body: set[int]) -> set[int]:
-    return {b for b in body if any(line.kind == "instr" and line.op == "COLD" for line in blocks[b].lines)}
 
 
 def block_frequency(blocks: list[Block], body: set[int], header: int, dom: list[set[int]]) -> dict[int, float]:
@@ -174,6 +170,7 @@ def promote_loop(blocks: list[Block], body: set[int], header: int, dom: list[set
     outer = [(b, s) for b, s in exit_edges(blocks, body) if b not in cold]    # desde lo raro, la memoria ya esta bien
     points = {edge: edge_point(blocks, *edge) for edge in inner + outer}
     if cold and any(points[edge] is None for edge in inner):
+        stats["promote.cold_ignored"] = stats.get("promote.cold_ignored", 0) + 1
         return promote_loop(blocks, body, header, dom, limit, stats, use_marks=False)
     boundary = sum(frequency[b] / 2 for b, s in inner if s in cold)            # entrar y salir del tramo raro
     chosen = []

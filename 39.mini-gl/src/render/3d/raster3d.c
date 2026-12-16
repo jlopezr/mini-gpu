@@ -200,7 +200,7 @@ mgl_s32 mgr_raster_triangle_area(const mgr_window_vertex_t *a, const mgr_window_
                 /* Acotado: en un span z no sale de [0, 1] salvo por redondeo, y así z + dz no desborda. */
                 if (zf > 33553920.0f) zf = 33553920.0f;
                 if (-zf > 33553920.0f) zf = -33553920.0f;
-                dzi = mgl_round(zf);
+                dzi = mgr_round(zf);
 
 #if MGR_INCREMENTAL_DEPTH
                 gy = gb * DEPTH_SCALE16 * 16.0f;
@@ -212,9 +212,9 @@ mgl_s32 mgr_raster_triangle_area(const mgr_window_vertex_t *a, const mgr_window_
                    redondeo de los incrementos y de la conversión final (+8). NaN e
                    infinitos tampoco pasan estas comparaciones. */
                 if (extent <= 268435456.0f && origin <= 536870912.0f && -origin <= 536870912.0f) {
-                    depth_row = mgl_round(origin);
-                    depth_dx = mgl_round(gx);
-                    depth_dy = mgl_round(gy);
+                    depth_row = mgr_round(origin);
+                    depth_dx = mgr_round(gx);
+                    depth_dy = mgr_round(gy);
                     incremental = 1;
                     depth_row += depth_dy * (y - y0); /* lo que habrían sumado las filas anteriores */
                 }
@@ -246,6 +246,8 @@ mgl_s32 mgr_raster_triangle_area(const mgr_window_vertex_t *a, const mgr_window_
 #else
             zrow = a->z + gb * (mgl_real_t)(y * MGR_SUBPIXEL + MGR_SUBPIXEL / 2 - a->y);
             zf = (zrow + ga * (mgl_real_t)(start * MGR_SUBPIXEL + MGR_SUBPIXEL / 2 - a->x)) * DEPTH_SCALE;
+            /* mgl_round y no mgr_round: es un camino raro, y expandido dentro del bucle de filas empeora el reparto de
+               registros (boxes, +4 % de instrucciones). */
             zi = zf <= 0.0f ? 0 : zf >= DEPTH_SCALE ? MGR_DEPTH_MAX : mgl_round(zf);
 #endif
 #if MGR_INCREMENTAL_DEPTH
