@@ -39,6 +39,11 @@ static int on_near(const mgl_vec4_t *v, int n, int skip) {
     return -1;
 }
 
+/* Como draw.c: con el OR de los outcodes de los tres vértices. */
+static int clip(const mgl_vec4_t *in, mgl_vec4_t *out) {
+    return mgr_clip_triangle(in, mgr_outcode(&in[0]) | mgr_outcode(&in[1]) | mgr_outcode(&in[2]), out);
+}
+
 static void test_near(void) {
     mgl_vec4_t in[3], out[MGR_CLIP_MAX], out2[MGR_CLIP_MAX];
     int n, n2, i, j, k, found;
@@ -47,13 +52,13 @@ static void test_near(void) {
     in[1] = vec(0.5f, -0.5f, 0.5f, 1.0f);
     in[2] = vec(0.0f, 0.5f, -0.5f, 1.0f);
     CHECK(mgr_outcode(&in[0]) == 0 && mgr_outcode(&in[1]) == 0 && mgr_outcode(&in[2]) == 0);
-    n = mgr_clip_triangle(in, out);
+    n = clip(in, out);
     CHECK(n == 3 && same(&out[0], &in[0]) && same(&out[1], &in[1]) && same(&out[2], &in[2]));
 
     /* Un vértice detrás del plano cercano (z < -w): un cuadrilátero */
     in[2] = vec(0.0f, 0.5f, -3.0f, 1.0f);
     CHECK(mgr_outcode(&in[2]) == 1U);
-    n = mgr_clip_triangle(in, out);
+    n = clip(in, out);
     CHECK(n == 4 && all_inside(out, n));
     i = on_near(out, n, -1);
     CHECK(i >= 0 && on_near(out, n, i) >= 0); /* dos puntos nuevos sobre el plano */
@@ -68,32 +73,32 @@ static void test_near(void) {
 
     /* Dos vértices detrás: un triángulo más pequeño */
     in[0] = vec(-0.5f, -0.5f, -2.0f, 1.0f);
-    n = mgr_clip_triangle(in, out);
+    n = clip(in, out);
     CHECK(n == 3 && all_inside(out, n));
     CHECK(same(&out[0], &in[1]) || same(&out[1], &in[1]) || same(&out[2], &in[1])); /* el que estaba dentro */
 
     /* Los tres detrás: nada */
     in[1] = vec(0.5f, -0.5f, -5.0f, 1.0f);
-    CHECK(mgr_clip_triangle(in, out) == 0);
+    CHECK(clip(in, out) == 0);
 
     /* w negativo (detrás del ojo con perspectiva): se recorta igual, sin dividir por w */
     in[0] = vec(0.0f, 0.0f, 0.5f, 1.0f);
     in[1] = vec(0.2f, 0.0f, 0.5f, 1.0f);
     in[2] = vec(0.0f, 0.3f, 2.0f, -2.0f);
-    n = mgr_clip_triangle(in, out);
+    n = clip(in, out);
     CHECK(n == 4 && all_inside(out, n));
 
     /* Arista compartida: los dos triángulos dan el mismo punto de corte, bit a bit */
     in[0] = vec(-0.3f, 0.1f, 0.2f, 1.0f);
     in[1] = vec(0.4f, -0.2f, -2.7f, 1.0f); /* fuera */
     in[2] = vec(0.6f, 0.7f, 0.1f, 1.0f);
-    n = mgr_clip_triangle(in, out);
+    n = clip(in, out);
     {
         mgl_vec4_t other[3];
         other[0] = in[1]; /* la arista (in[0], in[1]) al revés */
         other[1] = in[0];
         other[2] = vec(-0.8f, -0.6f, 0.3f, 1.0f);
-        n2 = mgr_clip_triangle(other, out2);
+        n2 = clip(other, out2);
     }
     found = 0;
     for (i = 0; i < n; i++)
@@ -109,18 +114,18 @@ static void test_many_planes(void) {
     in[0] = vec(-3.0f, -3.0f, 0.0f, 1.0f);
     in[1] = vec(3.0f, -3.0f, 0.0f, 1.0f);
     in[2] = vec(0.0f, 4.0f, 0.0f, 1.0f);
-    n = mgr_clip_triangle(in, out); /* contiene entero el cuadrado de visión: queda el cuadrado */
+    n = clip(in, out); /* contiene entero el cuadrado de visión: queda el cuadrado */
     CHECK(n == 4 && all_inside(out, n));
     /* Sale por los cuatro lados sin contener el cuadrado: más de 4 vértices */
     in[0] = vec(-1.6f, -0.2f, 0.0f, 1.0f);
     in[1] = vec(1.6f, -1.4f, 0.0f, 1.0f);
     in[2] = vec(0.6f, 2.2f, 0.0f, 1.0f);
-    n = mgr_clip_triangle(in, out);
+    n = clip(in, out);
     CHECK(n > 4 && n <= MGR_CLIP_MAX && all_inside(out, n));
     in[0] = vec(-3.0f, -3.0f, -3.0f, 1.0f);
     in[1] = vec(3.0f, -3.0f, 3.0f, 1.0f);
     in[2] = vec(0.0f, 4.0f, 0.0f, 1.0f);
-    n = mgr_clip_triangle(in, out);
+    n = clip(in, out);
     CHECK(n >= 3 && n <= MGR_CLIP_MAX && all_inside(out, n));
     /* Fuera de un mismo plano: lo descarta draw.c sin recortar (outcode común) */
     in[0] = vec(2.0f, 0.0f, 0.0f, 1.0f);

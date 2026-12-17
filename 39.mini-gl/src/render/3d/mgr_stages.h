@@ -74,8 +74,9 @@ unsigned int mgr_outcode(const mgl_vec4_t *v);
    a plano) y deja el polígono en out. Devuelve el número de vértices: 0 o de 3
    a MGR_CLIP_MAX. Los puntos de corte de una arista se calculan siempre desde
    su vértice interior, así que dos triángulos que la comparten obtienen el
-   mismo punto (sin grietas). */
-int mgr_clip_triangle(const mgl_vec4_t in[3], mgl_vec4_t out[MGR_CLIP_MAX]);
+   mismo punto (sin grietas). all es el OR de los outcodes de los tres
+   vértices: quien llama ya los tiene. */
+int mgr_clip_triangle(const mgl_vec4_t in[3], unsigned int all, mgl_vec4_t out[MGR_CLIP_MAX]);
 
 /* ---- viewport.c --------------------------------------------------------- */
 #define MGR_SUBPIXEL_BITS 4
@@ -127,7 +128,7 @@ void mgr_transform_at_q(const unsigned char *p, const mgr_mat4q_t *mvp, mgr_vec4
 unsigned int mgr_outcode_q(const mgr_vec4q_t *v);
 void mgr_viewport_map_q(const mgr_state_t *s, const mgr_vec4q_t *v, mgr_window_vertex_t *out);
 /* Como mgr_clip_triangle, en Q16.16. */
-int mgr_clip_triangle_q(const mgr_vec4q_t in[3], mgr_vec4q_t out[MGR_CLIP_MAX]);
+int mgr_clip_triangle_q(const mgr_vec4q_t in[3], unsigned int all, mgr_vec4q_t out[MGR_CLIP_MAX]);
 #endif
 
 #if MGR_FIXED_DEPTH

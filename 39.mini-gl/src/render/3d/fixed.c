@@ -204,16 +204,12 @@ static void intersect_q(int k, const mgr_vec4q_t *inside, const mgr_vec4q_t *out
     out->w = lerp_q(inside->w, outside->w, t30);
 }
 
-int mgr_clip_triangle_q(const mgr_vec4q_t in[3], mgr_vec4q_t out[MGR_CLIP_MAX]) {
+int mgr_clip_triangle_q(const mgr_vec4q_t in[3], unsigned int all, mgr_vec4q_t out[MGR_CLIP_MAX]) {
     mgr_vec4q_t buffer[2][MGR_CLIP_MAX];
     const mgr_vec4q_t *src;
     mgr_vec4q_t *dst;
     int n = 3, k, i, m, which = 0;
-    unsigned int all = 0;
-    for (i = 0; i < 3; i++) {
-        buffer[0][i] = in[i];
-        all |= mgr_outcode_q(&in[i]);
-    }
+    for (i = 0; i < 3; i++) buffer[0][i] = in[i];
     for (k = 0; k < 6; k++) {
         if (!(all & (1U << k))) continue;
         src = buffer[which];

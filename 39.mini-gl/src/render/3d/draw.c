@@ -272,7 +272,7 @@ int mgr_draw_indexed(mgr_state_t *s, mgr_stats_t *st, const mgl_memory_t *m, con
         tri[0] = c0->clip;
         tri[1] = c1->clip;
         tri[2] = c2->clip;
-        n = CLIP_TRIANGLE(tri, poly);
+        n = CLIP_TRIANGLE(tri, c0->out | c1->out | c2->out, poly);
         if (n) fan(s, st, poly, n, &clip, &f);
     }
     return MGR_OK;

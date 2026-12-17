@@ -7,23 +7,11 @@
    del viewport, y así los enteros de raster3d.c no desbordan. */
 #define PLANES 6
 
-static mgl_real_t dist(int k, const mgl_vec4_t *v) {
-    switch (k) {
-    case 0:
-        return v->w + v->z; /* cercano */
-    case 1:
-        return v->w - v->z; /* lejano */
-    case 2:
-        return v->w + v->x; /* izquierdo */
-    case 3:
-        return v->w - v->x; /* derecho */
-    case 4:
-        return v->w + v->y; /* inferior */
-    default:
-        return v->w - v->y; /* superior */
-    }
-}
-
+/* dist(k, v) = w + c o w - c, con c = z, x o y segun k >> 1 y el signo segun k & 1. La coordenada y el signo se
+   sacan una vez por plano (PLANE_AXIS, k & 1): la distancia se queda en una suma o una resta, sin switch ni llamada.
+   c es el indice en el vec4 (x, y, z, w). */
+#define PLANE_AXIS(k) ((k) < 2 ? 2 : ((k) >> 1) - 1)
+#define DIST(v) (minus ? (v)->w - ((const mgl_real_t *)(v))[axis] : (v)->w + ((const mgl_real_t *)(v))[axis])
 /* dist(k, v) < 0 sin calcular dist: w + c < 0 es c < -w, y w - c < 0 es w < c. Dan lo mismo porque una suma
    redondeada tiene el signo de la exacta (una suma de floats distinta de cero es múltiplo de 2^-149 y no se
    redondea a 0; x + -x da +0; el desbordamiento conserva el signo), y con un NaN las dos son falsas. Una
@@ -44,38 +32,47 @@ unsigned int mgr_outcode(const mgl_vec4_t *v) {
 }
 
 /* El punto de la arista de inside (dentro) a outside (fuera) que está en el
-   plano k. Siempre desde el vértice de dentro: el resultado no depende del
-   sentido en que la recorra el triángulo. */
-static void intersect(int k, const mgl_vec4_t *inside, const mgl_vec4_t *outside, mgl_vec4_t *out) {
-    mgl_real_t di = dist(k, inside), d_o = dist(k, outside), t = di / (di - d_o);
+   plano, a la fracción t = di / (di - d_o) desde inside. Siempre desde el
+   vértice de dentro: el resultado no depende del sentido en que la recorra el
+   triángulo. */
+static void intersect(const mgl_vec4_t *inside, const mgl_vec4_t *outside, mgl_real_t t, mgl_vec4_t *out) {
     out->x = inside->x + (outside->x - inside->x) * t;
     out->y = inside->y + (outside->y - inside->y) * t;
     out->z = inside->z + (outside->z - inside->z) * t;
     out->w = inside->w + (outside->w - inside->w) * t;
 }
 
-int mgr_clip_triangle(const mgl_vec4_t in[3], mgl_vec4_t out[MGR_CLIP_MAX]) {
+int mgr_clip_triangle(const mgl_vec4_t in[3], unsigned int all, mgl_vec4_t out[MGR_CLIP_MAX]) {
     mgl_vec4_t buffer[2][MGR_CLIP_MAX];
-    const mgl_vec4_t *src;
+    const mgl_vec4_t *src, *a, *b;
     mgl_vec4_t *dst;
-    int n = 3, k, i, m, which = 0;
-    unsigned int all = 0;
-    for (i = 0; i < 3; i++) {
-        buffer[0][i] = in[i];
-        all |= mgr_outcode(&in[i]);
-    }
+    mgl_real_t first, da, db;
+    int n = 3, k, i, j, m, which = 0, axis, minus, a_in, b_in;
+    for (i = 0; i < 3; i++) buffer[0][i] = in[i];
     /* El polígono no sale de la envolvente convexa del triángulo: si ningún
        vértice original está fuera de un plano, los cortes tampoco. */
     for (k = 0; k < PLANES; k++) {
         if (!(all & (1U << k))) continue;
+        axis = PLANE_AXIS(k);
+        minus = k & 1;
         src = buffer[which];
         dst = buffer[which ^ 1];
         m = 0;
-        for (i = 0; i < n; i++) {
-            const mgl_vec4_t *a = &src[i], *b = &src[(i + 1) % n];
-            int a_in = dist(k, a) >= 0.0f, b_in = dist(k, b) >= 0.0f;
+        /* La distancia del final de una arista es la del principio de la siguiente: una por vértice. */
+        first = da = DIST(&src[0]);
+        a_in = da >= 0.0f;
+        for (i = 0; i < n; i++, da = db, a_in = b_in) {
+            j = i + 1;
+            if (j == n) j = 0;
+            a = &src[i];
+            b = &src[j];
+            db = j ? DIST(b) : first;
+            b_in = db >= 0.0f;
             if (a_in) dst[m++] = *a;
-            if (a_in != b_in) intersect(k, a_in ? a : b, a_in ? b : a, &dst[m++]);
+            if (a_in != b_in) {
+                if (a_in) intersect(a, b, da / (da - db), &dst[m++]);
+                else intersect(b, a, db / (db - da), &dst[m++]);
+            }
         }
         which ^= 1;
         n = m;
