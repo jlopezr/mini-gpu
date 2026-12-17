@@ -3603,6 +3603,30 @@ JR R31
         self.assertNotIn("ADDI R30, R30, -16", main)
         self.assertIn("LOAD R15, R30, 16", main)     # el quinto argumento, sin el marco del llamado
 
+    def test_leaf_loses_its_saved_registers(self):
+        # add5 guardando R16, como sale de lcc: en la copia pasa a un temporal y no queda ni guardado ni marco
+        program = self.PROGRAM.replace("""ADDI R30, R30, -16
+LOAD R15, R30, 16+16
+""", """ADDI R30, R30, -16
+STORE R16, R30, 0
+LOAD R15, R30, 16+16
+ADD R16, R15, R0
+ADD R15, R16, R0
+""").replace("""ADD R1, R1, R15
+ADDI R30, R30, 16
+""", """ADD R1, R1, R15
+LOAD R16, R30, 0
+ADDI R30, R30, 16
+""")
+        unit = parse_unit(program, "p.s")
+        PASSES["forceinline"][0](unit, {})
+        main, callee = render_unit(unit).split("main:")[1].split("add5:")
+        self.assertNotIn("STORE R16", main)
+        self.assertNotIn("ADDI R30, R30, -16", main)
+        self.assertIn("STORE R16, R30, 0", callee)      # la original no se toca
+        self.assertEqual(final_registers(program, 0)[0], 15)
+        self.assertEqual(final_registers(optimize(program), 0)[0], 15)
+
     def test_result_is_the_same(self):
         self.assertEqual(final_registers(self.PROGRAM, 0)[0], 15)
         self.assertEqual(final_registers(optimize(self.PROGRAM), 0)[0], 15)

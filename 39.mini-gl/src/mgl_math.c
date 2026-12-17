@@ -326,6 +326,9 @@ void mgl_mat4_rotate_z_by(mgl_mat4_t *m, mgl_real_t angle) {
     rotate_columns(m, 0, 1, c, -s, s); /* rotation_z: col 0 = (c, s, 0, 0), col 1 = (-s, c, 0, 0) */
 }
 
+#ifdef __MINIGPU__
+#pragma miniopt inline mgl_mat4_transform_point
+#endif
 void mgl_mat4_transform_point(const mgl_mat4_t *m, mgl_real_t x, mgl_real_t y, mgl_real_t z,
     mgl_vec4_t *out) {
     out->x = m->m[0] * x + m->m[4] * y + m->m[8] * z + m->m[12];

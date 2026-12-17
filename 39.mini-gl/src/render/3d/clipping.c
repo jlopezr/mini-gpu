@@ -28,6 +28,9 @@ static mgl_real_t dist(int k, const mgl_vec4_t *v) {
    redondeada tiene el signo de la exacta (una suma de floats distinta de cero es múltiplo de 2^-149 y no se
    redondea a 0; x + -x da +0; el desbordamiento conserva el signo), y con un NaN las dos son falsas. Una
    comparación en vez de una suma y una comparación: con float por software es lo más caro del vértice. */
+#ifdef __MINIGPU__
+#pragma miniopt inline mgr_outcode
+#endif
 unsigned int mgr_outcode(const mgl_vec4_t *v) {
     mgl_real_t w = v->w, nw = -v->w;
     unsigned int code = 0;

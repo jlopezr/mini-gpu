@@ -39,11 +39,14 @@ salta fuera de si misma o por un puntero (`JALR`).
 from __future__ import annotations
 
 import re
+from copy import deepcopy
 
 from ..isa import BRANCHES, IMM2, LINK, LOADS, R3, STACK, STORES, WRITE_ONLY1, number, reg_of
 from ..model import COMPILER_LOCAL_RE, SYMBOL_RE, Function, Line, OptError, Unit
 from ..registry import register_pass
 from .kernels import KERNEL_PREFIX
+from .leafregs import is_leaf, pass_leafregs
+from .stackslots import pass_stackslots
 
 # Medido con mini-gl (40) y la demo de v.tui: con 8 ya entran `min2`, `max2`, `abs2`, `fit`... y casi toda la
 # ganancia; con 24 (`put`) la demo ejecuta un 3 % menos pero ocupa un 7 % mas (sin `--whole-program` la funcion
@@ -166,6 +169,21 @@ def whole_body(function: Function) -> list[Line] | str:
     return body
 
 
+def tidied(function: Function) -> Function:
+    """Una copia de `function` sin los guardados que sobran al expandirla (la original no se toca). Si es una hoja,
+    los mismos pases que le quitarian el marco como funcion suelta (`stackslots`, `leafregs`): expandida dentro de
+    una funcion con llamadas ya no se lo quitarian, y cada expansion guardaria y restauraria sus R16..R29. Si llama,
+    sobra al menos el R31: el `JAL` a ella ya lo daba por destruido."""
+    result = Function(function.name, list(function.header), deepcopy(function.body), function.ret32)
+    if is_leaf(result):
+        unit = Unit("", [result])
+        pass_stackslots(unit, {})
+        pass_leafregs(unit, {})
+    else:
+        result.body = [line for line in result.body if not is_link_save(line)]
+    return result
+
+
 def without_frame(body: list[Line]) -> list[Line]:
     """El cuerpo sin su marco, si no lo usa: R30 solo aparece en el `ADDI` que lo abre, en los que lo cierran y como
     base de accesos a lo del llamador (desplazamiento >= el marco: el quinto argumento en adelante), que se rebajan."""
@@ -213,11 +231,14 @@ def check_no_recursion(kernel: Function, functions: dict[str, Function], where: 
         visit(callee, [kernel.name])
 
 
+def is_link_save(line: Line) -> bool:
+    """`STORE R31` / `LOAD R31` de la pila."""
+    return (line.kind == "instr" and line.op in ("STORE", "LOAD") and len(line.args) == 3
+            and reg_of(line.args[0]) == LINK and reg_of(line.args[1]) == STACK)
+
+
 def drop_link_saves(kernel: Function, stats: dict) -> None:
     """Sin llamadas nadie lee R31: fuera los `STORE R31` / `LOAD R31` de la pila (el retorno pasa a EXIT)."""
-    def is_link_save(line: Line) -> bool:
-        return (line.kind == "instr" and line.op in ("STORE", "LOAD") and len(line.args) == 3
-                and reg_of(line.args[0]) == LINK and reg_of(line.args[1]) == STACK)
     before = len(kernel.body)
     kernel.body = [line for line in kernel.body if not is_link_save(line)]
     if len(kernel.body) != before:
@@ -261,7 +282,7 @@ def pass_forceinline(unit: Unit, stats: dict) -> None:
             name = line.args[1]
             if name not in bodies:
                 expand(functions[name])
-                bodies[name] = without_frame(whole_body(functions[name]))
+                bodies[name] = without_frame(whole_body(tidied(functions[name])))
             body.extend(expansion(bodies[name], labels, line, name))
             stats["forceinline.expanded"] = stats.get("forceinline.expanded", 0) + 1
         function.body = body
