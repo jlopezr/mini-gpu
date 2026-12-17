@@ -1191,6 +1191,13 @@ $ mini-asm programa.asm -I runtime/src -o programa.bin
   acceso a la pila cae fuera de ella. Sin la comprobación, una lane escribiría en la pila de la siguiente sin
   aviso. Si R30 no se puede seguir, no comprueba nada (`lanestack.unknown` en `--stats`).
 
+- **Volcado por pase** (para depurar): `MINI_OPT_DUMP=funcion[,funcion]` (o `--dump`) guarda esas funciones en
+  `dump/<función>/` junto a la salida: `00-entrada.s` y un `NN-pase.s` por cada pase que las cambia (`NN` es su
+  lugar en la lista, así que dos ficheros seguidos se comparan con un diff). Con `make` hace falta `-B`, porque la
+  variable no es una dependencia:
+  `$env:MINI_OPT_DUMP="mgr_raster_triangle_area"; make build/minigpu/3d-fp32-ext-rop/racer.bin -B FP32=1 EXT=1 ROP=1`
+  deja los ficheros en `build/minigpu/3d-fp32-ext-rop/racer/dump/`.
+
 - **Pase `marks`** (el último): `inline` y `kernelcalls` apuntan en cada línea que copian de qué funciones viene
   (`Line.origin`), y este pase pone una etiqueta `__inl$<unidad>$<función>$<n>$<f1>$<f2>...` donde cambia (sin
   funciones detrás de `<n>`, de vuelta en la propia). Es para el perfil (`--profile` de los simuladores). Va al

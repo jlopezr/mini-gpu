@@ -3075,6 +3075,21 @@ class FilterTest(unittest.TestCase):
             self.assertRegex((temp / "k.opt.s").read_text(encoding="utf-8"), r"\nGETTID R\d+\n")
             self.assertIn("intrinsics", done.stderr)
 
+    def test_dump_saves_a_function_after_each_pass_that_changes_it(self):
+        source = ".text\nf:\n  ADDI R7, R0, 1\n  ADD R1, R4, R0\n  JR R31\n"
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            (temp / "f.s").write_text(source, encoding="utf-8")
+            (temp / "dump" / "f").mkdir(parents=True)
+            (temp / "dump" / "f" / "07-viejo.s").write_text("", encoding="utf-8")
+            status = optimize_main([str(temp / "f.s"), "-o", str(temp / "out.s"),
+                                    "--passes", "copyprop,dce,dce", "--dump", "f,no_existe"])
+            self.assertEqual(status, 0)
+            files = sorted(path.name for path in (temp / "dump" / "f").iterdir())
+            self.assertEqual(files, ["00-entrada.s", "02-dce.s"])
+            self.assertNotIn("R7", (temp / "dump" / "f" / "02-dce.s").read_text(encoding="utf-8"))
+            self.assertFalse((temp / "dump" / "no_existe").exists())
+
 
 class MergeTest(unittest.TestCase):
     """Varios `.s` de entrada salen como uno solo."""

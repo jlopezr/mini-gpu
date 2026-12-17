@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -30,19 +31,49 @@ def count_instructions(unit: Unit) -> int:
     return sum(1 for line in unit.lines() if line.kind == "instr")
 
 
+class Dump:
+    """El texto de unas funciones tras cada pase que las cambia: `<directorio>/<funcion>/NN-pase.s`, donde NN es el
+    lugar del pase en la lista (00 es la entrada)."""
+
+    def __init__(self, directory: Path, names: list[str]):
+        self.directory, self.last = directory, dict.fromkeys(names)
+
+    def write(self, unit: Unit, step: int, label: str) -> None:
+        functions = {function.name: function for function in unit.functions()}
+        for name, last in self.last.items():
+            function = functions.get(name)
+            if function is None and last is None:
+                continue
+            text = ("; la funcion ya no esta (integrada o borrada)\n" if function is None
+                    else "".join(line.render() + "\n" for line in function.header + function.body))
+            if text == last:
+                continue
+            folder = self.directory / name
+            if last is None:
+                folder.mkdir(parents=True, exist_ok=True)
+                for old in folder.glob("[0-9][0-9]-*.s"):   # los de la vez anterior
+                    old.unlink()
+            (folder / f"{step:02d}-{label}.s").write_text(text, encoding="utf-8")
+            self.last[name] = text
+
+
 def optimize(source: str, passes: list[str] | None = None, path: str = "<entrada>",
-             stats: dict | None = None) -> str:
+             stats: dict | None = None, dump: Dump | None = None) -> str:
     """Aplica los pases (por defecto `DEFAULT_PASSES`) a un `.s` y devuelve el nuevo."""
     passes = DEFAULT_PASSES if passes is None else passes
     stats = stats if stats is not None else {}
     unit = parse_unit(source, path)
-    for name in passes:
+    if dump:
+        dump.write(unit, 0, "entrada")
+    for step, name in enumerate(passes, 1):
         if name not in PASSES:
             raise OptError(f"pase desconocido '{name}' (--list-passes)")
         before = count_instructions(unit)
         PASSES[name][0](unit, stats)
         key = f"{name}.instrs"
         stats[key] = stats.get(key, 0) + count_instructions(unit) - before
+        if dump:
+            dump.write(unit, step, name)
     if "noalias" not in passes:
         PASSES["noalias"][0](unit, {})              # las marcas de `__noalias_mark` no son del ensamblador
     if "coldmarks" not in passes:
@@ -87,6 +118,9 @@ def main(argv: list[str] | None = None) -> int:
                              "esos ficheros, y no es un kernel. Sin esto no se borra ninguna")
     parser.add_argument("--stats", action="store_true", help="resumen de lo que hizo cada pase")
     parser.add_argument("--list-passes", action="store_true")
+    parser.add_argument("--dump", default=os.environ.get("MINI_OPT_DUMP", ""), metavar="FUNCION[,FUNCION]",
+                        help="guarda esas funciones tras cada pase que las cambia, en dump/<funcion>/ junto a la "
+                             "salida (tambien con MINI_OPT_DUMP=...)")
     args = parser.parse_args(argv)
     if args.list_passes:
         for name, (_, doc) in PASSES.items():
@@ -106,7 +140,9 @@ def main(argv: list[str] | None = None) -> int:
         licm.EXTERNAL = frozenset(name for text in foreign for name in SYMBOL_RE.findall(strip_comments(text)))
         deadfuncs.EXTERNAL = frozenset(name for text in foreign for name in deadfuncs.external_names(text))
         source = merge_sources([(str(path), path.read_text(encoding="utf-8")) for path in args.input])
-        text = optimize(source, passes, ", ".join(map(str, args.input)), stats)
+        names = [name for name in args.dump.split(",") if name]
+        dump = Dump((args.output.parent if args.output else Path(".")) / "dump", names) if names else None
+        text = optimize(source, passes, ", ".join(map(str, args.input)), stats, dump)
     except OptError as error:
         print(f"mini-opt: {error}", file=sys.stderr)
         return 1
