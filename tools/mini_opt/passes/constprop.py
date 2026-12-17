@@ -49,6 +49,9 @@ def constant_of(line: Line) -> int | None:
         return None
     if line.op in ("MOVI", "LI"):
         return number(line.args[1])
+    if line.op == "MOVHI":
+        high = number(line.args[1])
+        return None if high is None else s32((high & 0xFFFF) << 16)
     if line.op == "ADDI" and reg_of(line.args[1]) == 0:
         return number(line.args[2])
     return None
