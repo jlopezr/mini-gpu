@@ -181,13 +181,41 @@ void mgr_sort_flush(mgr_state_t *s, mgr_stats_t *st) {
     sort_flush(st, &clip, &f);
 }
 
+/* Los tres vértices de un triángulo, sin bucles: REPEAT3(M) escribe M para 0, 1 y 2, y cada copia tiene su
+   puntero en una variable (c0, c1, c2), que puede ir en un registro. Las usan las variables de mgr_draw_indexed. */
+#define REPEAT3(M) M(0) M(1) M(2)
+
+/* c##k: la entrada del vértice k, sin copiarla. Si otro vértice de este triángulo ya está en la misma entrada
+   (índices iguales módulo MGR_VCACHE, raro), este va a una local. */
+#define FETCH_VERTEX(k)                                                  \
+    index = RD16(indices + 2U * (i + (k)));                              \
+    if (index >= vcount) return MGR_ERR_LIMIT;                           \
+    tag = generation | index;                                            \
+    c = &cache[index & (MGR_VCACHE - 1U)];                               \
+    if (c->tag != tag) {                                                 \
+        if (((k) > 0 && c0 == c) || ((k) > 1 && c1 == c)) c = &local[k]; \
+        c->tag = tag;                                                    \
+        vp = verts.base + index * stride;                                \
+        TRANSFORM_AT(vp, mvp, &c->clip);                                 \
+        c->out = OUTCODE(&c->clip);                                      \
+        c->mapped = 0;                                                   \
+        if (colored) c->color = RD16(vp + 12);                           \
+    }                                                                    \
+    c##k = c;
+
+#define MAP_VERTEX(k)                                 \
+    if (!c##k->mapped) {                              \
+        VIEWPORT_MAP(s, &c##k->clip, &c##k->window);  \
+        c##k->mapped = 1;                             \
+    }
+
 int mgr_draw_indexed(mgr_state_t *s, mgr_stats_t *st, const mgl_memory_t *m, const unsigned char *p) {
     mgr_vertices_t verts;
     mgr_fragment_t f;
     mgr_rect_t clip;
     const mgr_mvp_t *mvp;
     const unsigned char *indices, *vp;
-    mgr_vcache_t *c, *e[3], local[3];
+    mgr_vcache_t *c, *c0, *c1, *c2, local[3];
     mgr_clipv_t tri[3];
     mgr_clipv_t poly[MGR_CLIP_MAX];
     mgl_u32 vaddr = RD32(p + MGL_CMD_ARG0), iaddr = RD32(p + MGL_CMD_ARG1);
@@ -226,45 +254,24 @@ int mgr_draw_indexed(mgr_state_t *s, mgr_stats_t *st, const mgl_memory_t *m, con
     generation = cache_generation << 16;
 
     for (i = 0; i < icount; i += 3) {
-        /* e[k]: la entrada del vértice k, sin copiarla. Si otro vértice de este triángulo ya está en la misma
-           entrada (índices iguales módulo MGR_VCACHE, raro), este va a una local. */
-        for (k = 0; k < 3; k++) {
-            index = RD16(indices + 2U * (i + k));
-            if (index >= vcount) return MGR_ERR_LIMIT;
-            tag = generation | index;
-            c = &cache[index & (MGR_VCACHE - 1U)];
-            if (c->tag != tag) {
-                if ((k > 0 && e[0] == c) || (k > 1 && e[1] == c)) c = &local[k];
-                c->tag = tag;
-                vp = verts.base + index * stride;
-                TRANSFORM_AT(vp, mvp, &c->clip);
-                c->out = OUTCODE(&c->clip);
-                c->mapped = 0;
-                if (colored) c->color = RD16(vp + 12);
-            }
-            e[k] = c;
-        }
+        REPEAT3(FETCH_VERTEX)
         st->triangles++;
-        if (e[0]->out & e[1]->out & e[2]->out) { /* los tres fuera del mismo plano */
+        if (c0->out & c1->out & c2->out) { /* los tres fuera del mismo plano */
             st->rejected++;
             continue;
         }
-        if (colored) f.fill = e[0]->color; /* el del primer vértice; también para lo que salga del recorte */
-        if (!(e[0]->out | e[1]->out | e[2]->out)) { /* dentro de todos: sin recortar */
-            for (k = 0; k < 3; k++) {
-                c = e[k];
-                if (!W_POSITIVE(&c->clip)) break; /* como en fan */
-                if (!c->mapped) {
-                    VIEWPORT_MAP(s, &c->clip, &c->window);
-                    c->mapped = 1;
-                }
+        if (colored) f.fill = c0->color; /* el del primer vértice; también para lo que salga del recorte */
+        if (!(c0->out | c1->out | c2->out)) { /* dentro de todos: sin recortar */
+            if (W_POSITIVE(&c0->clip) && W_POSITIVE(&c1->clip) && W_POSITIVE(&c2->clip)) { /* como en fan */
+                REPEAT3(MAP_VERTEX)
+                triangle(st, &c0->window, &c1->window, &c2->window, &clip, &f);
             }
-            if (k == 3) triangle(st, &e[0]->window, &e[1]->window, &e[2]->window, &clip, &f);
             continue;
         }
         st->clipped++;
-        for (k = 0; k < 3; k++)
-            tri[k] = e[k]->clip;
+        tri[0] = c0->clip;
+        tri[1] = c1->clip;
+        tri[2] = c2->clip;
         n = CLIP_TRIANGLE(tri, poly);
         if (n) fan(s, st, poly, n, &clip, &f);
     }
