@@ -22,6 +22,16 @@
 #define MGR_ERR_STATE (-4)       /* dibujo sin destino */
 #define MGR_ERR_LIMIT (-5)       /* tamaño, viewport o índice fuera de rango */
 
+/* Contar los píxeles cubiertos (stats.fragments) cuesta dos sumas por fila y un registro en el bucle del
+   rasterizador, y solo lo leen los programas del host: en MiniGPU va apagado (make STATS=1 lo enciende). */
+#ifndef MGL_FRAGMENT_STATS
+#ifdef __MINIGPU__
+#define MGL_FRAGMENT_STATS 0
+#else
+#define MGL_FRAGMENT_STATS 1
+#endif
+#endif
+
 typedef struct {
     mgl_u32 commands;  /* comandos ejecutados */
     mgl_u32 frames;    /* END_FRAME */
@@ -30,7 +40,7 @@ typedef struct {
     mgl_u32 clipped;   /* que cruzaban algún plano y se recortaron */
     mgl_u32 culled;    /* descartados por cara o por área nula */
     mgl_u32 rasterized;/* triángulos rasterizados (tras recortar, uno da varios) */
-    mgl_u32 fragments; /* píxeles cubiertos, antes de la prueba de profundidad */
+    mgl_u32 fragments; /* píxeles cubiertos, antes de la prueba de profundidad (0 sin MGL_FRAGMENT_STATS) */
 } mgr_stats_t;
 
 /* Una matriz en Q16.16, para MGR_FIXED_GEOMETRY (fixed.c). */

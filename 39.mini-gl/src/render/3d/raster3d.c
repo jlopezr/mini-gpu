@@ -76,7 +76,7 @@ static void mgr_fragment_rop_span(const mgr_fragment_t *f, int y, int x0, int x1
 #define ROW_SPAN()              \
     do {                        \
         lo = 0;                 \
-        hi = x1 - x0 - 1;       \
+        hi = span_max;          \
         EDGE_SPAN(w0, step0);   \
         EDGE_SPAN(w1, step1);   \
         EDGE_SPAN(w2, step2);   \
@@ -98,7 +98,11 @@ mgl_s32 mgr_raster_triangle_area(const mgr_window_vertex_t *a, const mgr_window_
     const mgr_window_vertex_t *c, const mgr_rect_t *clip, const mgr_fragment_t *f, mgl_s32 area) {
     const mgr_window_vertex_t *t;
     mgl_s32 minx, maxx, miny, maxy, x0, x1, y0, y1, x, y, start, px, py, step0, step1, step2;
-    mgl_s32 w0, w1, w2, row0, row1, row2, lo, hi, n, covered = 0, zi, dzi = 0;
+    mgl_s32 w0, w1, w2, row0, row1, row2, lo, hi, n, zi, dzi = 0;
+    mgl_s32 span_max; /* el último píxel de la caja, respecto a x0: con él empieza el tramo de cada fila */
+#if MGL_FRAGMENT_STATS
+    mgl_s32 covered = 0;
+#endif
 #if MGR_FIXED_DEPTH
     /* El plano de profundidad en enteros (fixed.c); el recorrido de filas es el mismo de abajo. */
     mgr_depth_plane_t plane;
@@ -145,6 +149,7 @@ mgl_s32 mgr_raster_triangle_area(const mgr_window_vertex_t *a, const mgr_window_
     MGL_SET_MIN(x1, clip->x1);
     MGL_SET_MIN(y1, clip->y1);
     if (x0 >= x1 || y0 >= y1) return 0;
+    span_max = x1 - x0 - 1;
 
     px = x0 * MGR_SUBPIXEL + MGR_SUBPIXEL / 2;
     py = y0 * MGR_SUBPIXEL + MGR_SUBPIXEL / 2;
@@ -271,7 +276,9 @@ mgl_s32 mgr_raster_triangle_area(const mgr_window_vertex_t *a, const mgr_window_
 #else
             mgr_fragment_span(f, (int)y, (int)start, (int)x, zi, dzi);
 #endif
+#if MGL_FRAGMENT_STATS
             covered += x - start;
+#endif
         }
         if (++y >= y1) break;
         w0 += row0;
@@ -282,5 +289,9 @@ mgl_s32 mgr_raster_triangle_area(const mgr_window_vertex_t *a, const mgr_window_
 #endif
         ROW_SPAN();
     }
+#if MGL_FRAGMENT_STATS
     return covered;
+#else
+    return 0;
+#endif
 }

@@ -195,7 +195,8 @@ typedef struct {
 mgl_s32 mgr_raster_triangle(const mgr_window_vertex_t *a, const mgr_window_vertex_t *b,
     const mgr_window_vertex_t *c, const mgr_rect_t *clip, const mgr_fragment_t *f);
 /* Lo mismo con el área ya calculada y el triángulo ya aceptado (área no nula y cara no descartada): lo
-   que usa draw.c, que hace esas comprobaciones antes de llamarla. Devuelve los píxeles cubiertos. */
+   que usa draw.c, que hace esas comprobaciones antes de llamarla. Devuelve los píxeles cubiertos (0 sin
+   MGL_FRAGMENT_STATS). */
 mgl_s32 mgr_raster_triangle_area(const mgr_window_vertex_t *a, const mgr_window_vertex_t *b,
     const mgr_window_vertex_t *c, const mgr_rect_t *clip, const mgr_fragment_t *f, mgl_s32 area);
 

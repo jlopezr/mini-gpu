@@ -64,9 +64,11 @@ FIXED ?= 0
 FP32 ?= 0
 # EXT=1: MIN/MAX y CLZ con las instrucciones EXT de la 38 (mgl_ext.h, intrínsecos de mini-lcc). Solo la 38.
 EXT ?= 0
-MG3 := build/minigpu/3d$(if $(filter 1,$(FIXED)),-fixed)$(if $(filter 1,$(FP32)),-fp32)$(if $(filter 1,$(EXT)),-ext)$(if $(filter 1,$(ROP)),-rop)
+# STATS=1: cuenta los píxeles cubiertos (stats.fragments), apagado en MiniGPU porque cuesta en cada fila.
+STATS ?= 0
+MG3 := build/minigpu/3d$(if $(filter 1,$(FIXED)),-fixed)$(if $(filter 1,$(FP32)),-fp32)$(if $(filter 1,$(EXT)),-ext)$(if $(filter 1,$(ROP)),-rop)$(if $(filter 1,$(STATS)),-stats)
 MG3_DEFS := $(if $(filter 1,$(FIXED)),-D MGR_FIXED_GEOMETRY=1 -D MGR_FIXED_DEPTH=1) $(if $(filter 1,$(FP32)),--fp32 -D MGL_FP32=1) \
-    $(if $(filter 1,$(EXT)),-D MGL_EXT=1) $(if $(filter 1,$(ROP)),-D MGR_USE_ROP=1)
+    $(if $(filter 1,$(EXT)),-D MGL_EXT=1) $(if $(filter 1,$(ROP)),-D MGR_USE_ROP=1) $(if $(filter 1,$(STATS)),-D MGL_FRAGMENT_STATS=1)
 
 # ---------------------------------------------------------------------------
 # Fuentes, objetos y programas
@@ -131,6 +133,7 @@ help:
 	@echo '  FIXED=1 (3D)             geometría y profundidad en coma fija, en build/minigpu/3d-fixed'
 	@echo '  FP32=1 (3D)              float con las instrucciones FP32 (solo la 38), en build/minigpu/3d-fp32'
 	@echo '  EXT=1 (3D)               MIN/MAX/CLZ con las instrucciones EXT (solo la 38), sufijo -ext'
+	@echo '  STATS=1 (3D)             cuenta los píxeles cubiertos (stats.fragments), sufijo -stats'
 	@echo 'Placa (tools/run-board):'
 	@echo '  make board-<sketch>      compila el .bin, sube el bitstream si la placa no tiene el del prototipo,'
 	@echo '                           y carga y arranca el programa; BOARD_PROTO=38, BOARD_UPLOAD=0 (no subir),'

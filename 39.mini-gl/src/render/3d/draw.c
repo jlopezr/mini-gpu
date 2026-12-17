@@ -70,7 +70,11 @@ static unsigned int sort_count;
 
 static void raster(mgr_stats_t *st, const mgr_window_vertex_t *a, const mgr_window_vertex_t *b,
     const mgr_window_vertex_t *c, const mgr_rect_t *clip, const mgr_fragment_t *f, mgl_s32 area) {
+#if MGL_FRAGMENT_STATS
     st->fragments += (mgl_u32)mgr_raster_triangle_area(a, b, c, clip, f, area);
+#else
+    mgr_raster_triangle_area(a, b, c, clip, f, area);
+#endif
     st->rasterized++;
 }
 
