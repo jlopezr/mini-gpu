@@ -45,6 +45,10 @@ static int rop_clear(mgl_u16 *row, int width, int height, int stride, mgl_u16 va
     rop_pending = 1;
     return 1;
 }
+
+int mgr_fragment_rop_fill(mgl_color_t *row, int width, int height, int stride, mgl_color_t c) {
+    return rop_clear(row, width, height, stride, c);
+}
 #else
 void mgr_fragment_rop_finish(void) {}
 static int rop_clear(mgl_u16 *row, int width, int height, int stride, mgl_u16 value)

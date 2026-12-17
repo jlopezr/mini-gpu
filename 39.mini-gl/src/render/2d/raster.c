@@ -265,9 +265,39 @@ RASTER_API void sw_line(int x0, int y0, int x1, int y1) {
 }
 #endif
 
+/* Con el ROP (ROP=1, en el renderer 3D), el relleno de un rect grande es una sola orden FILL en vez de escribir
+   sus píxeles. FILL pide la primera columna, el ancho y el paso alineados a 16 bytes: si no, lo pinta la CPU. */
+#if defined(__MINIGPU__) && defined(MGR_USE_ROP) && !defined(MGL_RASTER_LANES)
+#define RASTER_ROP_FILL 1
+#define ROP_FILL_MIN 1024 /* píxeles; en menos, mandar la orden y esperarla no compensa */
+/* de src/render/3d/fragment.c */
+int mgr_fragment_rop_fill(mgl_color_t *row, int width, int height, int stride, mgl_color_t c);
+void mgr_fragment_rop_finish(void);
+
+static int rop_box(int x0, int y0, int x1, int y1, mgl_color_t c) {
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > fw) x1 = fw;
+    if (y1 > fh) y1 = fh;
+    if (x0 >= x1 || y0 >= y1 || (x1 - x0) * (y1 - y0) < ROP_FILL_MIN) return 0;
+    return mgr_fragment_rop_fill(fb + y0 * pitch + x0, x1 - x0, y1 - y0, pitch, c);
+}
+#else
+#define RASTER_ROP_FILL 0
+#endif
+
 RASTER_API void sw_rect(int x, int y, int w, int h) {
     if (w <= 0 || h <= 0 || !fb) return;
+#if RASTER_ROP_FILL
+    if (fill_on) {
+        if (!rop_box(x, y, x + w, y + h, fc))
+            box(x, y, x + w, y + h, fc);
+        else if (stroke_on)
+            mgr_fragment_rop_finish(); /* el borde lo escribe la CPU encima */
+    }
+#else
     if (fill_on) box(x, y, x + w, y + h, fc);
+#endif
 #ifndef MGL_RASTER_LANES
     if (stroke_on) {
         segment(x, y, x + w - 1, y, sc);
