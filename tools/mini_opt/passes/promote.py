@@ -10,7 +10,9 @@ hace bucle a bucle en el resto:
                 STORE Rp, R30, k ; JAL f ; LOAD Rp, R30, k       (Rp es un temporal: la llamada lo destruye)
     salidas:    STORE Rp, R30, k         (si se escribe en el bucle y se lee despues)
 
-y deja que `copyprop` y `dce` (que van detras) quiten las copias. Guardar y recuperar en cada llamada solo compensa
+y deja que `copyprop` y `dce` (que van detras) quiten las copias. Antes, a los R16..R29 que la funcion no usa (y que
+por eso no salva) les pone un guardado en el prologo y el epilogo, para poder usarlos; los que no acaben haciendo
+falta los quita `deadsaves`. Guardar y recuperar en cada llamada solo compensa
 si se ejecuta menos que los accesos que se ahorran: se estima cuantas veces por vuelta se ejecuta cada bloque (cada
 salto condicional parte la frecuencia por la mitad, y casi nada va hacia un bloque marcado como raro) y se compara.
 
@@ -29,6 +31,7 @@ from ..flow import Block, build_cfg, dominators, live_in_blocks, liveness, natur
 from ..isa import CALLEE_SAVED, LINK, LOADS, STACK, STORES, defs_uses, instr, number, reg_of, use_slots
 from ..model import Function, Line, Unit
 from ..registry import register_pass
+from .deadsaves import prologue_saves
 from .deadstores import analyse, is_local
 from .kernels import KERNEL_PREFIX
 from .licm import block_frequency, insert_in_preheader, marked_blocks, preheader
@@ -205,8 +208,46 @@ def insert_at(block: Block, mode: str, lines: list[Line]) -> None:
     block.lines[at:at] = lines
 
 
+def save_unused(function: Function, frame: int, limit: int) -> set[int]:
+    """Guarda en el prologo y recupera antes de cada vuelta los R16..R29 que la funcion no nombra, en palabras del
+    marco que nadie toca. Devuelve los registros guardados asi (vacio si la funcion no tiene la forma canonica)."""
+    code = [line for line in function.body if line.kind == "instr"]
+    if not frame:
+        return set()
+    named = {reg_of(a) for line in code for a in line.args}
+    saved = prologue_saves(code)
+    unused = [r for r in CALLEE_SAVED if r not in named and r not in saved]
+    # cada `JR` tiene que venir justo detras de `ADDI R30, R30, frame`
+    exits = []
+    for before, line in zip(code, code[1:]):
+        if line.op == "JR":
+            if not (before.op == "ADDI" and len(before.args) == 3 and reg_of(before.args[0]) == STACK
+                    and number(before.args[2]) == frame):
+                return set()
+            exits.append(before)
+    taken: set[int] = set()
+    for line in code:
+        if line.op in LOADS | STORES and len(line.args) == 3 and reg_of(line.args[1]) == STACK:
+            offset = number(line.args[2])
+            if offset is None:
+                return set()
+            taken.add(offset & ~3)
+    # desde 16: las cuatro primeras palabras son de lo llamado (sus argumentos en registros)
+    holes = [k for k in range(16, min(limit, frame), 4) if k not in taken]
+    pairs = list(zip(unused, holes))
+    if not pairs or not exits:
+        return set()
+    last = max([line for line, _ in saved.values()], key=code.index, default=code[0])
+    at = next(i for i, line in enumerate(function.body) if line is last) + 1
+    function.body[at:at] = [instr("STORE", f"R{r}", "R30", str(k)) for r, k in pairs]
+    for epilogue in exits:
+        at = next(i for i, line in enumerate(function.body) if line is epilogue)
+        function.body[at:at] = [instr("LOAD", f"R{r}", "R30", str(k)) for r, k in pairs]
+    return {r for r, _ in pairs}
+
+
 def promote_loop(blocks: list[Block], body: set[int], header: int, dom: list[set[int]], limit: int,
-                 stats: dict, use_marks: bool = True) -> bool:
+                 stats: dict, extra: set[int], use_marks: bool = True) -> bool:
     pre = preheader(blocks, header, body)
     if pre is None or any(STACK in defs_uses(line)[0] for b in body for line in blocks[b].lines
                           if line.kind == "instr"):
@@ -240,14 +281,15 @@ def promote_loop(blocks: list[Block], body: set[int], header: int, dom: list[set
     points = {edge: edge_point(blocks, *edge) for edge in inner + outer}
     if cold and any(points[edge] is None for edge in inner):
         stats["promote.cold_ignored"] = stats.get("promote.cold_ignored", 0) + 1
-        return promote_loop(blocks, body, header, dom, limit, stats, use_marks=False)
+        return promote_loop(blocks, body, header, dom, limit, stats, extra, use_marks=False)
     boundary = sum(frequency[b] / 2 for b, s in inner if s in cold)            # entrar y salir del tramo raro
     reg_live = live_in_blocks(blocks, liveness(blocks))
     named = named_registers(blocks, hot)
     # R16..R29 que dentro del bucle y despues no guardan nada: la funcion ya los salva y restaura (si no, el `JR`
     # los da por vivos) y las llamadas no los pisan, asi que ahi no hay que guardar nada alrededor
     around_loop = set(reg_live[header]).union(*(reg_live[s] for _, s in exit_edges(blocks, body)))
-    kept = [r for r in CALLEE_SAVED if r not in named and r not in around_loop]
+    # primero los que la funcion ya salvaba: los de `extra` cuestan un STORE y un LOAD por llamada a la funcion
+    kept = sorted((r for r in CALLEE_SAVED if r not in named and r not in around_loop), key=lambda r: (r in extra, r))
     pool = list(range(5, 16)) + ([] if hot_calls else [1, 2, 3, 4])
     if any(line.kind == "instr" and line.op in CALLS for b in cold for line in blocks[b].lines):
         pool = [r for r in pool if r > 4]
@@ -260,7 +302,11 @@ def promote_loop(blocks: list[Block], body: set[int], header: int, dom: list[set
     usable = [slot for slot in sorted(gain, key=lambda k: (-gain[k], k))
               if slot not in bad
               and not (slot in stored and any(slot in live[s] and points[(b, s)] is None for b, s in outer))]
-    preserved = [slot for slot in usable if pays(slot, 0.0)][:len(kept)]
+    preserved: list[int] = []
+    for slot in usable:
+        # un registro de `extra` solo por algo que se usa al menos una vez por vuelta
+        if len(preserved) < len(kept) and pays(slot, 0.0) and (kept[len(preserved)] not in extra or gain[slot] >= 1):
+            preserved.append(slot)
     temporary = [slot for slot in usable if slot not in preserved and pays(slot, calls)]
     # una copia de una variable que va a subir seguro (cabe) se funde con ella: su registro queda libre
     spare = mirrors(blocks, body, header, cold, reg_live, preserved + temporary[:len(free)])
@@ -343,6 +389,11 @@ def pass_promote(unit: Unit, stats: dict) -> None:
             continue
         limit = found[2]            # la direccion de pila mas baja que se calcula
         done: set[int] = set()      # cabeceras ya vistas, por la etiqueta (los indices cambian)
+        blocks = build_cfg(function)
+        extra: set[int] = set()
+        if any(slot_of(line) is not None for body in natural_loops(blocks, dominators(blocks)).values()
+               for b in body for line in blocks[b].lines):
+            extra = save_unused(function, frame, limit)
         while True:
             blocks = build_cfg(function)
             dom = dominators(blocks)
@@ -353,7 +404,7 @@ def pass_promote(unit: Unit, stats: dict) -> None:
                 break
             header, body = pending[0]
             done.add(id(blocks[header].lines[0]))
-            if promote_loop(blocks, body, header, dom, limit, stats):
+            if promote_loop(blocks, body, header, dom, limit, stats, extra):
                 function.body = [line for block in blocks for line in block.lines]
                 # los de dentro ya van incluidos
                 done.update(id(blocks[h].lines[0]) for h, inner in loops.items() if inner < body)

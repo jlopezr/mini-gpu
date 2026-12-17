@@ -3711,6 +3711,28 @@ JR R31
         self.assertNotIn("STORE R27", before.split("L.1:")[1])
         self.assertNotIn("LOAD R27", after.split("L.3:")[0])
 
+    def test_an_unused_preserved_register_gets_saved_and_holds_a_variable(self):
+        # la funcion vuelve con `JR` y no salva R17..R29: se les pone guardado para poder usarlos
+        source = self.PROGRAM.replace("HALT\n", "JR R31\n", 1).replace("ADDI R30, R30, -32", "ADDI R30, R30, -48").replace(
+            "ADDI R30, R30, 32", "ADDI R30, R30, 48")
+        text, stats = self.promoted(source)
+        self.assertEqual(stats["promote.preserved"], 2)
+        head, rest = text.split("L.1:")
+        saves = [line for line in head.splitlines() if line.startswith("STORE R") and line.split(",")[0] == "STORE R17"]
+        self.assertEqual(len(saves), 1)
+        slot = saves[0].split(", ")[2]
+        self.assertNotIn(int(slot), (16, 20, 28))                       # un hueco que nadie usa
+        self.assertIn(f"LOAD R17, R30, {slot}\n", rest.split("JR R31")[0])
+        loop = rest.split("BLT")[0]
+        self.assertNotIn("LOAD", loop)                                  # ni alrededor de la llamada
+        self.assertNotIn("STORE", loop)
+
+    def test_an_unused_preserved_register_is_left_alone_without_a_free_word(self):
+        source = self.PROGRAM.replace("HALT\n", "JR R31\n", 1).replace(
+            "STORE R31, R30, 28\n", "STORE R31, R30, 28\nSTORE R0, R30, 24\n", 1)
+        _, stats = self.promoted(source)
+        self.assertEqual(stats["promote.preserved"], 0)
+
     def test_a_register_that_only_mirrors_a_variable_is_merged_with_it(self):
         # R8 guarda una copia de `total` (como la que deja `cse` para no releerlo): sobra en cuanto `total` sube
         source = self.PROGRAM.replace("STORE R15, R30, 20\nMOVI R13, 2",
