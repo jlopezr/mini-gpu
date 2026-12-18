@@ -18,8 +18,8 @@
 ;      FIRST_ERROR y FIRST_ERROR_PC de la GPU               results[6], [7]
 ;   4. un kernel que no termina, con un limite de sondeos   results[8]  GPU_ERR_TIMEOUT
 ;      corto: HALT y RESET
-;   5. memset buf_b = 0 con 1 warp: la GPU se recupero      results[9]  GPU_OK
-;      palabras erroneas en buf_b                           results[10] 0
+;   5. memset buf_c = 0 con 1 warp: la GPU se recupero      results[9]  GPU_OK
+;      palabras erroneas en buf_c                           results[10] 0
 ;
 ; 100 palabras no son multiplo del paso (2 warps x 8 lanes = 16; 4 x 8 = 32), asi
 ; que la ultima pasada es parcial y las lanes divergen: el caso que hace falta
@@ -108,8 +108,10 @@ start:
     STORE R5, R4, 0
 
     ; ---- 5. tras el error y el timeout, la GPU sigue sirviendo ----
+    ; Va a buf_c y no a buf_b: la CPU ya leyo buf_b (paso 2) y su D-cache solo se
+    ; invalida al parar la CPU o con ROPWAIT INV (capacidad rop, que este caso no pide), asi que releerlo daria el patron viejo, no el 0 de la GPU.
     LI    R3, job_args
-    LI    R4, buf_b
+    LI    R4, buf_c
     STORE R4, R3, 8
     STORE R0, R3, 12                ; valor 0
     MOVI  R4, N
@@ -119,7 +121,7 @@ start:
     JAL   R31, gpu_run
     STORE R1, R20, 36
 
-    LI    R1, buf_b
+    LI    R1, buf_c
     MOVI  R2, N
     MOVI  R3, 0
     JAL   R31, check_fill
@@ -166,9 +168,16 @@ job_args:
     .space 32
 results:
     .space 44
+; Los buffers van alineados a 16 bytes (una linea de la D-cache): ninguno comparte linea
+; con datos que la CPU haya leido antes de que la GPU los escriba.
+    .align 16
 buf_a:
     .space 400                      ; 4 * N
+    .align 16
 buf_b:
     .space 400
 guard:
     .word GUARD
+    .align 16
+buf_c:
+    .space 400

@@ -89,6 +89,23 @@ fuente lleva `.once`, por lo que puede ser dependencia transitiva de otros
 trozos del runtime sin duplicar símbolos. `mode` y `groups` son `rop_u32` (una
 palabra de MiniABI), de modo que la CPU valida el valor entero de `PMODE`.
 
+### Coherencia de la D-cache (`dcache.inc`)
+
+La D-cache de la CPU no se entera de lo que escriben la GPU, el ROP o el DMA: si la CPU
+ya leyó esa memoria, la relee de la caché y ve el dato viejo. `dcache.inc` ofrece dos
+rutinas de ensamblador, `JAL R31, dcache_inv` y `JAL R31, dcache_flush`, que son hoja y
+solo tocan `R31`.
+
+- `dcache_inv`: la CPU va a **leer** lo que otro escribió. Hoy es `ROPWAIT INV`, de la
+  capacidad `rop`; una CPU sin ROP da `ERROR_INVALID_OPCODE`, y una sin D-cache no la necesita.
+- `dcache_flush`: otro va a **leer** lo que escribió la CPU. Hoy no hace nada: la caché es de
+  escritura inmediata y cualquier acceso MMIO (como el lanzamiento de `gpu_run`) vacía el
+  búfer de combinación antes de seguir.
+
+Cuando exista una barrera de datos propia (ver `46.mini-shell/TODO.md`), solo cambian estos
+cuerpos. El caso `t.tests/cases-cpu-gpu/dma/dcache-inv` lo comprueba: lee un buffer, deja que
+la GPU lo escriba, invalida y lo relee; sin la llamada falla en la 47.
+
 ## Cómo se buscan
 
 Primero la carpeta del fichero que incluye, y **después** las carpetas de `-I`. Ese orden importa: un trozo local

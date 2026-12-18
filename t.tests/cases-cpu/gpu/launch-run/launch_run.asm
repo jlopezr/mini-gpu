@@ -13,10 +13,11 @@
 ;
 ; Un solo fichero: el codigo de la CPU empieza en 0 y el kernel de la GPU va
 ; detras, en la misma imagen. El kernel escribe out[tid] = tid*tid + 1 con
-; tid = warp*8 + lane, o sea 16 palabras para los warps 0 y 1.
+; tid = warp*N + lane, con N (lanes por warp) leido de GPU_CAPS: 2N palabras para los
+; warps 0 y 1, y el caso vale para cualquier N de 1 a 8.
 ;
 ; Registros al terminar:
-;   R1 = out[1]  = 2            R2 = out[15] = 226
+;   R1 = out[1]  = 2            R2 = out[2N-1] - ((2N-1)^2+1) = 0
 ; ============================================================
 
 .include "mmio.inc"
@@ -25,7 +26,14 @@ start:
     LI    R10, MMIO_GPU_BASE
     LI    R11, MMIO_GPU_WARPS_BASE
     LI    R12, kernel
-    MOVI  R13, 0xFF
+    ; Lanes de la GPU, de GPU_CAPS (mmio.md §14.1): R24 = N, R13 = mascara = (1<<N)-1.
+    MOVI  R23, 8
+    LOAD  R24, R10, MMIO_GPU_CAPS_OFF
+    SHR   R24, R24, R23
+    ANDI  R24, R24, 0xFF
+    MOVI  R13, 1
+    SHL   R13, R13, R24
+    ADDI  R13, R13, -1
 
     MOVI  R16, 16                           ; GPU_CONTROL.RESET
     STORE R16, R10, MMIO_GPU_CONTROL_OFF
@@ -64,7 +72,15 @@ wait:
 
     LI    R20, out
     LOAD  R1, R20, 4                        ; out[1]  = 2
-    LOAD  R2, R20, 60                       ; out[15] = 226
+    ADD   R25, R24, R24
+    ADDI  R25, R25, -1                      ; ultimo hilo del warp 1 = 2N-1
+    MOVI  R26, 2
+    SHL   R26, R25, R26
+    ADD   R26, R20, R26
+    LOAD  R2, R26, 0                        ; out[2N-1]
+    MUL   R27, R25, R25
+    ADDI  R27, R27, 1                       ; (2N-1)^2 + 1
+    SUB   R2, R2, R27                       ; 0 si coincide
     HALT
 
 ; ---- GPU: out[tid] = tid*tid + 1 ----
