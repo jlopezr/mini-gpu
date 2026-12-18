@@ -1,0 +1,4 @@
+{
+  "alias": "lanes4",
+  "description": "La 44 (CPU pipelined, ROP, audio HDMI y GPU) con NUM_LANES parametrizable, 4 por defecto, para que quepa en la ECP5-85F"
+}
