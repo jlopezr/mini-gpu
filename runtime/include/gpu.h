@@ -62,6 +62,10 @@ extern volatile int __noalias_mark;
    usa uno de ellos como puntero a una estructura. */
 int gpu_launch(int kernel, int nwarps, ...);
 
+/* gpu_lanes(): lanes por warp de esta GPU (GPU_CAPS). Para repartir el trabajo entre los warps que se
+   lanzan: hilos = warps * gpu_lanes(). Un kernel no la necesita: tiene __gpu_nthreads. */
+int gpu_lanes(void);
+
 /* GPU_RUN(nombre, warps, parametros...): hasta cuatro directos; los que falten valen 0. */
 #define GPU_RUN(name, warps, ...) \
     gpu_launch((int)KERNEL(name), (warps), __VA_ARGS__, 0, 0, 0, 0)

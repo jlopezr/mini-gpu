@@ -7,6 +7,7 @@
  */
 #include <stdarg.h>
 #include "gpu.h"
+#include "mmio_map.h"
 
 /* Bloque de argumentos de gpu_run: nwarps y nlanes los pone el runtime, p[0..5] el llamador. */
 typedef struct {
@@ -20,6 +21,10 @@ extern int gpu_run(int kernel, int nwarps, GpuBlock *block);   /* gpu_runtime.in
 char __gpu_stack[GPU_LANES * GPU_STACK_PER_LANE];
 
 static GpuBlock gpu_block;
+
+int gpu_lanes(void) {
+    return (int)((*(volatile unsigned *)MMIO_GPU_CAPS_ADDR >> 8) & 0xFF);
+}
 
 int gpu_launch(int kernel, int nwarps, ...) {
     va_list ap;

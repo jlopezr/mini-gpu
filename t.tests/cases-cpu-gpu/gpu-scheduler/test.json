@@ -10,7 +10,7 @@
   "expect": {
     "halted": true,
     "error": false,
-    "pc": "0x0000000c",
+    "pc": "0x00000050",
     "registers": {"R1": 0}
   }
 }

@@ -36,6 +36,8 @@ HOST_OBJ := $(OUTDIR)/scheduler.host.o
 ASM := $(OUTDIR)/scheduler.s
 OPT_ASM := $(OUTDIR)/scheduler.opt.s
 BIN := $(OUTDIR)/scheduler.bin
+# El arranque que mini-cc pone en el programa: si cambia, hay que recompilar (el pc final depende de el).
+CRT0 := $(MINI_GPU_ROOT)/runtime/src/crt0.s
 TEST_SOURCE := test-scheduler.c
 TEST_HOST_BIN := $(OUTDIR)/test-scheduler-host
 CASE_OUTDIR := $(OUTDIR)/case
@@ -77,7 +79,7 @@ test: $(TEST_HOST_BIN)
 
 case: $(TEST_IMAGE)
 
-$(TEST_IMAGE): $(TEST_SOURCE) $(DEPS)
+$(TEST_IMAGE): $(TEST_SOURCE) $(DEPS) $(CRT0)
 	$(MINI_CC) $(TEST_SOURCE) $(SOURCE) --output-dir "$(CASE_OUTDIR)" -o "$@"
 
 sim: $(TEST_IMAGE)
@@ -85,7 +87,7 @@ sim: $(TEST_IMAGE)
 
 demo: $(DEMO_IMAGE)
 
-$(DEMO_IMAGE): demo.c $(DEPS)
+$(DEMO_IMAGE): demo.c $(DEPS) $(CRT0)
 	$(MINI_CC) demo.c $(SOURCE) --output-dir "$(CASE_OUTDIR)" -o "$@"
 
 demo-sim: $(DEMO_IMAGE)

@@ -16,6 +16,8 @@ SOURCE ?= $(PROGRAM_DIR)/$(PROGRAM).c
 OUTDIR ?= $(MINI_GPU_ROOT)/_build/c
 IMAGE := $(OUTDIR)/$(PROGRAM).bin
 BOARD_IMAGE := $(OUTDIR)/$(PROGRAM)_board.bin
+# El arranque que mini-cc pone en cada programa: si cambia, hay que recompilar (el pc final depende de el).
+CRT0 := $(MINI_GPU_ROOT)/runtime/src/crt0.s
 
 MINI_CC := $(PYTHON) "$(MINI_GPU_ROOT)/tools/mini-cc"
 # mini-cc compila solo lo que se le pide (y pone el crt0): el runtime de la GPU se pide aqui. Un programa que no
@@ -42,10 +44,10 @@ RUN_DEPS ?= $(BOARD_IMAGE)
 
 all: $(IMAGE)
 
-$(IMAGE): $(SOURCE) $(EXTRA_DEPS)
+$(IMAGE): $(SOURCE) $(EXTRA_DEPS) $(CRT0)
 	$(MINI_CC) "$(SOURCE)" $(GPU_RUNTIME) $(LIBC) --output-dir "$(OUTDIR)" -o "$(IMAGE)" $(BUILD_ARGS)
 
-$(BOARD_IMAGE): $(SOURCE) $(EXTRA_DEPS)
+$(BOARD_IMAGE): $(SOURCE) $(EXTRA_DEPS) $(CRT0)
 	$(MINI_CC) "$(SOURCE)" $(GPU_RUNTIME) $(LIBC) --output-dir "$(OUTDIR)" -o "$(BOARD_IMAGE)" -p $(PROTOTYPE) $(BUILD_ARGS) $(BOARD_ARGS)
 
 sim: $(SIM_DEPS)

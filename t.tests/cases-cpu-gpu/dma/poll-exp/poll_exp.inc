@@ -145,12 +145,17 @@ exp_run:
     LI    R11, MMIO_GPU_WARPS_BASE
     LI    R3, job_args
     STORE R17, R3, 0                        ; nwarps
-    MOVI  R4, 8
+    LOAD  R4, R10, MMIO_GPU_CAPS_OFF        ; NUM_LANES esta en los bits 15:8
+    MOVI  R8, 8
+    SHR   R4, R4, R8
+    ANDI  R4, R4, 0xFF
     STORE R4, R3, 4                         ; nlanes
     MOVI  R7, 1
     SHL   R7, R7, R17
     ADDI  R7, R7, -1                        ; warps pendientes
-    MOVI  R8, 255                           ; ACTIVE: las ocho lanes
+    MOVI  R8, 1
+    SHL   R8, R8, R4
+    ADDI  R8, R8, -1                        ; ACTIVE: todas las lanes que hay
     MOVI  R15, 1                            ; id del trabajo
     MOVI  R9, 0
     MOVI  R12, 0

@@ -65,7 +65,7 @@ void KERNEL(calls)(int *out) {
 
 int main(void) {
     int i, bad = 0;
-    GPU_RUN(calls, THREADS / 8, gpu_out);
+    GPU_RUN(calls, THREADS / gpu_lanes(), gpu_out);
     for (i = 0; i < THREADS; i++)
         if (gpu_out[i] != value(i)) bad++;
     return bad;

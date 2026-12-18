@@ -29,6 +29,7 @@ int main(void) {
     int i;
 
     arg->p[0] = (int)(race_case + 8);
+    arg->nlanes = gpu_lanes();       /* el bloque de datos trae 8: las lanes son las de esta GPU */
     gpu_timeout_polls = 1000000;
     for (i = 0; i < 106 * BLUR_STRIDE + 16; ++i)
         next[i] = 0;

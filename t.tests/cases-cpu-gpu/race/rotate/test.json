@@ -9,7 +9,7 @@
   "expect": {
     "halted": true,
     "error": false,
-    "pc": "0x0000000c",
+    "pc": "0x00000050",
     "memory_dumps": [
       {"address": "0x01100000", "file": "_build/expected-0.bin"}
     ]

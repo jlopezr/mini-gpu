@@ -27,6 +27,7 @@ int main(void) {
     Block *arg = (Block *)race_case;
 
     arg->p[5] = (int)(race_case + 8);
+    arg->nlanes = gpu_lanes();       /* el bloque de datos trae 8: las lanes son las de esta GPU */
     gpu_timeout_polls = 1000000;
     return GPU_RUN(rot_test, 8, arg);
 }

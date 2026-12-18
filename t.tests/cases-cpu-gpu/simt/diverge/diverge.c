@@ -82,14 +82,15 @@ void KERNEL(nested)(int *out) {
 
 int main(void) {
     int i, a, b, x, count, expected;
+    int W = THREADS / gpu_lanes();     /* 32 hilos con las lanes que haya (4 u 8: hay 8 warps) */
 
-    status[0] = GPU_RUN(tail, 4, tail, 0xABCD, N);
-    status[1] = GPU_RUN(parity, 4, parity);
-    status[2] = GPU_RUN(steps, 4, steps);
+    status[0] = GPU_RUN(tail, W, tail, 0xABCD, N);
+    status[1] = GPU_RUN(parity, W, parity);
+    status[2] = GPU_RUN(steps, W, steps);
     for (i = 0; i < THREADS + 8; i++)
         guard[i] = 0x5555;
-    status[3] = GPU_RUN(guard, 4, guard, 21);
-    status[4] = GPU_RUN(nested, 4, nested);
+    status[3] = GPU_RUN(guard, W, guard, 21);
+    status[4] = GPU_RUN(nested, W, nested);
     for (i = 0; i < 5; i++)
         if (status[i] != GPU_OK)
             return 10 + i;
