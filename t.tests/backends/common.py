@@ -38,30 +38,3 @@ def capabilities_of(versions: dict, version: str) -> frozenset:
 def missing_capabilities(case: dict, available: frozenset) -> list[str]:
     """Las capacidades que el caso pide y la versión no declara."""
     return [name for name in case.get("requires", []) if name not in available]
-
-
-LANES_MARKER = "$NUM_LANES"
-
-
-def resolve_lanes(warp_config, lanes: int):
-    """Copia de `warp_config` con el marcador "$NUM_LANES" cambiado por `lanes`.
-
-    Un kernel de GPU no puede saber cuantas lanes tiene el warp (GETTID da
-    `warp * N + lane`, y N no sale de ahi), pero GETARG le da el `arg` de su warp. Un
-    caso que quiera ser independiente de N pone `"arg": "$NUM_LANES"` en
-    `warps.json` y lee N con GETARG. Aqui se sustituye, y quien lo hace es el
-    backend que sabe cuantas lanes hay: los simuladores y la GPU sola, el
-    `warp_size` del caso; la placa, el NUM_LANES de GPU_CAPS.
-
-    Solo cambia el valor que es EXACTAMENTE el marcador, en cualquier nivel del
-    JSON. No modifica el original.
-    """
-    def walk(value):
-        if value == LANES_MARKER:
-            return lanes
-        if isinstance(value, dict):
-            return {key: walk(item) for key, item in value.items()}
-        if isinstance(value, list):
-            return [walk(item) for item in value]
-        return value
-    return walk(warp_config)

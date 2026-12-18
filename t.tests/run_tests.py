@@ -15,7 +15,6 @@ from pathlib import Path
 from types import ModuleType
 
 from backends import board
-from backends.common import resolve_lanes
 from backends import sim_sys as sim_sys_backend
 from backends import fpga_cpu as fpga_cpu_backend
 from backends import fpga_sys as fpga_sys_backend
@@ -35,6 +34,7 @@ if str(REPOSITORY) not in sys.path:
     sys.path.insert(0, str(REPOSITORY))
 
 from tools.cli_common import add_serial_timeout  # noqa: E402
+from tools.lane_markers import resolve_lanes  # noqa: E402
 from tools.measure_archive import archive_measurement  # noqa: E402
 from tools.perf_counters import breakdown as perf_breakdown  # noqa: E402
 from tools.perf_counters import (  # noqa: E402
@@ -1710,7 +1710,7 @@ def backend_arguments(case: dict, backend_name: str, args) -> dict:
         **({"input_script": case["input_script"]}
            if case.get("input_script") is not None else {}),
         # pga-sys sustituye $NUM_LANES con el NUM_LANES real de la placa; los demas,
-        # con el warp_size del caso (resolve_lanes en backends/common.py).
+        # con el warp_size del caso (resolve_lanes en tools/lane_markers.py).
         **({"warp_config": case["warp_config"] if backend_name == "fpga-sys"
                            else resolve_lanes(case["warp_config"], case_lanes(case))}
            if case["architecture"] == "gpu" else {}),

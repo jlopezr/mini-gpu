@@ -15,6 +15,7 @@ from tools.sysid_device import (
 from tools.codon_compat import (
     dataclass, load_le, load_u32, store_le, store_u32,
 )
+from tools.lane_markers import resolve_lanes
 from tools.mmio_device import MmioDevice
 from tools.sim_devices import InputDevice, SerialDevice, VideoDevice
 
@@ -1015,6 +1016,9 @@ class System:
         """Valida todo el lanzamiento antes de reiniciar/aplicar estado; no toca memoria."""
         config = config_fields(config, {'warp_size', 'warps'}, 'raíz')
         size = config_warp_size(config)
+        # Los marcadores "$NUM_LANES" y "$ALL_LANES_MASK" (tools/lane_markers.py)
+        # valen para este warp_size.
+        config = resolve_lanes(config, size)
         sm = self.streaming_multiprocessor
         if size != sm.warp_size:
             raise ValueError("config: warp_size no coincide con el sistema")

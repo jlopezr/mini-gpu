@@ -30,7 +30,8 @@ import time
 from pathlib import Path
 
 from . import board
-from .common import capabilities_of, load_module as _load_module, resolve_lanes
+from .common import capabilities_of, load_module as _load_module
+from tools.lane_markers import resolve_lanes
 from .fpga_common import (
     REPOSITORY as _REPOSITORY, MonitorBackend, architectural_size, build_versions,
 )
@@ -202,8 +203,14 @@ def incompatibility(case: dict, version: str = DEFAULT_VERSION) -> str | None:
     return None
 
 
-def configure_and_launch(client, warps) -> int:
+def configure_and_launch(client, warps, lanes: int = 8) -> int:
     """RESET, descriptores y RUN. Devuelve la máscara de warps lanzados.
+
+    `lanes` es el `NUM_LANES` de la GPU. Escribir en `ACTIVE` un bit de una lane
+    que no existe es un error de MMIO, así que la máscara del caso (que suele
+    ser 0xFF, «todas las lanes») se recorta aquí a las lanes que hay. Un warp
+    cuya máscara solo tiene lanes inexistentes no puede lanzarse: `ValueError`,
+    y no un warp que no arranca sin avisar.
 
     Es la secuencia de `cases-cpu/gpu/launch-run`, que corre en la 36 y en la 37:
 
@@ -219,13 +226,17 @@ def configure_and_launch(client, warps) -> int:
     """
     client.write_word(GPU_CONTROL, CTRL_RESET)
     by_id = {w.warp_id: w for w in warps}
+    lane_mask = (1 << lanes) - 1
     launched = 0
     for warp_id in range(WARPS):
         base = MMIO_GPU_WARPS_BASE + warp_id * MMIO_GPU_WARPS_STRIDE
         warp = by_id.get(warp_id)
         pc = warp.pc if warp else 0
         group = warp.workgroup_id if warp else 0
-        active = warp.active_mask if warp else 0
+        active = warp.active_mask & lane_mask if warp else 0
+        if warp and warp.active_mask and not active:
+            raise ValueError(f"el warp {warp_id} solo activa lanes que esta GPU "
+                             f"no tiene (ACTIVE {warp.active_mask:#x}, {lanes} lanes)")
         logical = (warp.logical_warp_id or 0) if warp else 0
         argument = (warp.arg or 0) if warp else 0
         client.write_word(base + MMIO_GPU_WARPS_PC_OFF, pc)
@@ -337,7 +348,7 @@ class FpgaSysBackend(MonitorBackend):
             lanes = (client.read_word(MMIO_GPU_BASE + MMIO_GPU_CAPS_OFF) >> 8) & 0xFF
             warps = _case_warps(resolve_lanes(warp_config, lanes),
                                 architectural_size(self.monitor))
-            launched = configure_and_launch(client, warps)
+            launched = configure_and_launch(client, warps, lanes)
             started = time.monotonic()
             state = wait_for_kernel(client, launched, timeout_seconds)
             elapsed = time.monotonic() - started

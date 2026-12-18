@@ -20,7 +20,7 @@ y el original corre en ellas.
 ## Cómo sabe el kernel cuántas lanes hay
 
 `GETTID` da `warp * N + lane`, y N no sale de ahí. `warps.json` pone `"arg": "$NUM_LANES"` en
-cada warp y el runner lo sustituye (`resolve_lanes`, en `t.tests/backends/common.py`) por el N
+cada warp y se sustituye (`resolve_lanes`, en `tools/lane_markers.py`) por el N
 real: el `warp_size` del caso en los simuladores, y el `NUM_LANES` de `GPU_CAPS` en la placa
 (`fpga-sys`). El kernel lo lee con `GETARG`. Es un truco de test: un kernel de producción recibe
 su geometría del lanzador.

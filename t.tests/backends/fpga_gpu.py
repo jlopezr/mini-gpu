@@ -17,7 +17,8 @@ from pathlib import Path
 from types import ModuleType
 
 from . import board, frame_capture
-from .common import capabilities_of, load_module as _load_module, resolve_lanes
+from .common import capabilities_of, load_module as _load_module
+from tools.lane_markers import resolve_lanes
 from .fpga_common import (
     REPOSITORY as _REPOSITORY, MonitorBackend, architectural_size, build_versions,
     missing_reason, write_register as _write_register,

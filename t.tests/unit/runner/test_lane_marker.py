@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import run_tests  # noqa: E402
-from backends.common import LANES_MARKER, resolve_lanes  # noqa: E402
+from tools.lane_markers import ALL_LANES_MARKER, LANES_MARKER, resolve_lanes  # noqa: E402
 
 MANDELBROT_PACKED = ROOT / "cases-gpu" / "programs" / "mandelbrot-packed-lanes" / "test.json"
 
@@ -45,6 +45,19 @@ class ResolveLanesTest(unittest.TestCase):
     def test_solo_cambia_el_marcador_exacto(self):
         config = {"warps": [{"id": 0, "arg": "0x1000", "name": f"x{LANES_MARKER}"}]}
         self.assertEqual(resolve_lanes(config, 4), config)
+
+    def test_la_mascara_de_todas_las_lanes_es_uno_menos_que_la_potencia(self):
+        config = {"warps": [{"id": 0, "active_mask": ALL_LANES_MARKER}]}
+        for lanes, mascara in ((1, 0x1), (4, 0xF), (5, 0x1F), (8, 0xFF)):
+            with self.subTest(lanes=lanes):
+                resuelto = resolve_lanes(config, lanes)
+                self.assertEqual(resuelto["warps"][0]["active_mask"], mascara)
+                self.assertIs(type(resuelto["warps"][0]["active_mask"]), int)
+
+    def test_los_dos_marcadores_conviven_y_no_se_mezclan(self):
+        config = {"warps": [{"arg": LANES_MARKER, "active_mask": ALL_LANES_MARKER}]}
+        self.assertEqual(resolve_lanes(config, 4)["warps"][0],
+                         {"arg": 4, "active_mask": 0xF})
 
     def test_sin_marcador_no_cambia_nada(self):
         config = {"warp_size": 8, "warps": [{"id": 0, "pc": 0, "active_mask": 255}]}

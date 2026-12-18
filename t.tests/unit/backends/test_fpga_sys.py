@@ -80,6 +80,34 @@ class LanzamientoTest(unittest.TestCase):
         self.assertEqual(valores[base + fpga_sys.MMIO_GPU_WARPS_ARG_OFF], 0x1234)
         self.assertEqual(valores[base + fpga_sys.MMIO_GPU_WARPS_GROUP_OFF], 7)
 
+    def _activos(self, cliente):
+        return {
+            (d - fpga_sys.MMIO_GPU_WARPS_BASE) // 16: v
+            for d, v in cliente.escrituras()
+            if fpga_sys.MMIO_GPU_WARPS_BASE <= d < fpga_sys.MMIO_GPU_WARPS_BASE + 0x80
+            and d % 16 == fpga_sys.MMIO_GPU_WARPS_ACTIVE_OFF
+        }
+
+    def test_la_mascara_se_recorta_a_las_lanes_de_la_gpu(self):
+        """ACTIVE con un bit de una lane inexistente es error de MMIO: 0xFF del
+        caso se escribe como 0x0F en una GPU de 4 lanes."""
+        cliente = ClienteFalso()
+        fpga_sys.configure_and_launch(
+            cliente, [warp(0, pc=0x40, active=0xFF)], lanes=4)
+        self.assertEqual(self._activos(cliente)[0], 0x0F)
+
+    def test_no_recorta_nada_si_las_lanes_existen(self):
+        cliente = ClienteFalso()
+        fpga_sys.configure_and_launch(
+            cliente, [warp(0, active=0x05)], lanes=4)
+        self.assertEqual(self._activos(cliente)[0], 0x05)
+
+    def test_un_warp_solo_con_lanes_inexistentes_es_un_error(self):
+        """Recortarlo a 0 dejaria un warp que no arranca sin avisar."""
+        with self.assertRaisesRegex(ValueError, "lanes que esta GPU no tiene"):
+            fpga_sys.configure_and_launch(
+                ClienteFalso(), [warp(1, active=0xF0)], lanes=4)
+
     def test_sin_warps_activos_no_hay_run(self):
         """RUN sin ningun descriptor habilitado es un error del contrato."""
         cliente = ClienteFalso()

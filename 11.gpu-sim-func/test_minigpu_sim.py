@@ -52,6 +52,17 @@ class MiniGpuTest(unittest.TestCase):
         self.assertEqual([c.regs[1] for c in warps[7].processors], [0, 9, 0, 0])
         self.assertEqual([w.instructions_executed for w in warps], [2, 0, 0, 0, 0, 0, 0, 2])
 
+    def test_config_resuelve_los_marcadores_de_lanes(self):
+        """`$ALL_LANES_MASK` es (1<<warp_size)-1 y `$NUM_LANES` es warp_size."""
+        for lanes in (1, 4, 8):
+            with self.subTest(lanes=lanes):
+                gpu = System(128, 8, lanes)
+                gpu.load_program(program(HALT), launch=False)
+                gpu.configure_warps({'warp_size': lanes, 'warps': [
+                    {'id': 0, 'active_mask': '$ALL_LANES_MASK', 'arg': '$NUM_LANES'}]})
+                warp = gpu.streaming_multiprocessor.warps[0]
+                self.assertEqual(warp.active_mask, (1 << lanes) - 1)
+                self.assertEqual(warp.arg, lanes)
     def test_config_rejects_invalid_input_without_changing_state(self):
         gpu = self.make(HALT, lanes=8)
         invalid = [{'warps': [], 'typo': 1},
