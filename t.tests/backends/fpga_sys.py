@@ -30,13 +30,14 @@ import time
 from pathlib import Path
 
 from . import board
-from .common import capabilities_of, load_module as _load_module
+from .common import capabilities_of, load_module as _load_module, resolve_lanes
 from .fpga_common import (
     REPOSITORY as _REPOSITORY, MonitorBackend, architectural_size, build_versions,
 )
 
 from tools.mmio_map import (  # noqa: E402
     MMIO_GPU_BASE,
+    MMIO_GPU_CAPS_OFF,
     MMIO_GPU_CONTROL_OFF,
     MMIO_GPU_SIMT_BASE,
     MMIO_GPU_SIMT_CONTEXT_OFF,
@@ -190,7 +191,10 @@ def incompatibility(case: dict, version: str = DEFAULT_VERSION) -> str | None:
     if unavailable:
         return f"unobservable {', '.join(unavailable)}"
     try:
-        warps = _case_warps(case["warp_config"], architectural_size(monitor))
+        # El marcador $NUM_LANES solo se valida aqui (el modelo es de 8 lanes): el
+        # valor de verdad sale de GPU_CAPS al ejecutar.
+        warps = _case_warps(resolve_lanes(case["warp_config"], 8),
+                            architectural_size(monitor))
         if any(w.workgroup_id > 0xFFFF_FFFF for w in warps):
             return "workgroup_id over 32 bits"
     except (ValueError, TypeError) as error:
@@ -330,8 +334,9 @@ class FpgaSysBackend(MonitorBackend):
             for address, data in initial_memory:
                 client.write_memory(address, data)
 
-            warps = _case_warps(
-                warp_config, architectural_size(self.monitor))
+            lanes = (client.read_word(MMIO_GPU_BASE + MMIO_GPU_CAPS_OFF) >> 8) & 0xFF
+            warps = _case_warps(resolve_lanes(warp_config, lanes),
+                                architectural_size(self.monitor))
             launched = configure_and_launch(client, warps)
             started = time.monotonic()
             state = wait_for_kernel(client, launched, timeout_seconds)
@@ -361,5 +366,6 @@ class FpgaSysBackend(MonitorBackend):
             "stalls": None,
             "video": None,
             "observations": observations,
+            "lanes": lanes,
             "memory": memory,
         }

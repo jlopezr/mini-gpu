@@ -1,0 +1,13 @@
+{
+  "warp_size": 8,
+  "warps": [
+    {"id": 0, "arg": "$NUM_LANES"},
+    {"id": 1, "arg": "$NUM_LANES"},
+    {"id": 2, "arg": "$NUM_LANES"},
+    {"id": 3, "arg": "$NUM_LANES"},
+    {"id": 4, "arg": "$NUM_LANES"},
+    {"id": 5, "arg": "$NUM_LANES"},
+    {"id": 6, "arg": "$NUM_LANES"},
+    {"id": 7, "arg": "$NUM_LANES"}
+  ]
+}

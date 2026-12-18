@@ -1,0 +1,13 @@
+{
+  "warp_size": 8,
+  "warps": [
+    { "id": 0, "enabled": true, "pc": "0x0", "arg": "$NUM_LANES" },
+    { "id": 1, "enabled": true, "pc": "0x0", "arg": "$NUM_LANES" },
+    { "id": 2, "enabled": true, "pc": "0x0", "arg": "$NUM_LANES" },
+    { "id": 3, "enabled": true, "pc": "0x0", "arg": "$NUM_LANES" },
+    { "id": 4, "enabled": true, "pc": "0x0", "arg": "$NUM_LANES" },
+    { "id": 5, "enabled": true, "pc": "0x0", "arg": "$NUM_LANES" },
+    { "id": 6, "enabled": true, "pc": "0x0", "arg": "$NUM_LANES" },
+    { "id": 7, "enabled": true, "pc": "0x0", "arg": "$NUM_LANES" }
+  ]
+}

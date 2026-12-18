@@ -236,11 +236,11 @@ test-all --family gpu -y                                      # 12, 14, 22, 29, 
 | 36 (bitstream actual) | 6 casos, 0 fallos | 6 casos, 0 fallos |
 | 37 con el bitstream `isa-ext` | 13 casos, 1 fallo (ver abajo) | — |
 
-De los 78 casos de `cases-gpu` solo **2** son comprobables hoy
-(`demo-warp-lane-bands` y `gpu-mandelbrot-packed`), más los casos compartidos que
+De los 80 casos de `cases-gpu` solo **4** son comprobables hoy
+(`demo-warp-lane-bands`, `demo-warp-lane-bands-lanes`, `gpu-mandelbrot-packed` y `gpu-mandelbrot-packed-lanes`), más los casos compartidos que
 no dependen del estado de los warps. Un test lo fija
 (`test_los_casos_de_gpu_que_se_aceptan_son_pocos_y_se_conocen`): si ese número
-sube es que se ha expuesto algo del RTL y hay que anotarlo aquí. `mandelbrot-packed`
+sube es que se ha expuesto algo del RTL y hay que anotarlo aquí. Las variantes `-lanes` (`mandelbrot-packed-lanes`, `warp-lane-bands-lanes`) son el mismo kernel que el original pero independientes del número de lanes (N llega por `GETARG` desde `warps.json`, y la segunda tiene un `expected-{lanes}.bin` por N; ver sus README): no exponen nada nuevo del RTL, solo exigen `gpu_ids`. `mandelbrot-packed`
 tarda 5 s en la placa y 100 s en el simulador.
 
 **La 37 no tiene ahora un bitstream de su RTL actual.** Todos los builds

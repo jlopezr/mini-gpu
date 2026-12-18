@@ -181,8 +181,9 @@ class VersionesTest(unittest.TestCase):
     def test_solo_las_carpetas_con_cpu_y_gpu(self):
         carpetas = {v["monitor_path"].parent.name for v in fpga_sys.VERSIONS.values()}
         self.assertEqual(carpetas, {"36.fpga-cpu-gpu", "37.fpga-cpu-gpu-mk2",
-                                    "44.fpga-cpu-gpu-pipelined-rop-audio"})
-        self.assertEqual(set(fpga_sys.VERSIONS), {"cpugpu", "mk2", "mk3"})
+                                    "44.fpga-cpu-gpu-pipelined-rop-audio",
+                                    "47.fpga-cpu-gpu-pipelined-lanes4"})
+        self.assertEqual(set(fpga_sys.VERSIONS), {"cpugpu", "mk2", "mk3", "lanes4"})
 
     def test_la_36_y_la_37_siguen_siendo_cpu_para_cpu_fpga(self):
         """`fpga-sys` es ADEMAS: no las saca de `fpga-cpu` ni de `fpga-gpu`."""
@@ -255,7 +256,8 @@ class IncompatibilidadTest(unittest.TestCase):
             caso = runner.load_case(ruta)
             if fpga_sys.incompatibility(caso, "mk2") is None:
                 aceptados.append(caso["name"])
-        self.assertEqual(aceptados, ["demo-warp-lane-bands", "gpu-mandelbrot-packed"])
+        self.assertEqual(aceptados, ["demo-warp-lane-bands", "demo-warp-lane-bands-lanes",
+                                     "gpu-mandelbrot-packed", "gpu-mandelbrot-packed-lanes"])
 
 
 class RegistroEnElRunnerTest(unittest.TestCase):

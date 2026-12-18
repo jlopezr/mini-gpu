@@ -114,7 +114,7 @@ class GpuFpgaTest(unittest.TestCase):
             else:
                 accepted.append(case['name'])
         self.assertEqual(len(accepted), 59)
-        self.assertEqual(len(skipped), 19)
+        self.assertEqual(len(skipped), 21)  # +2: las variantes -lanes (mandelbrot, warp-lane-bands) piden gpu_ids
         # La version por defecto (BRAM, sin GETID ni accesos pequenos) los omite:
         # sin la capacidad pararia con 0x05 o 0x01, que es lo que produce un
         # ensamblador roto.

@@ -17,7 +17,7 @@ from pathlib import Path
 from types import ModuleType
 
 from . import board, frame_capture
-from .common import capabilities_of, load_module as _load_module
+from .common import capabilities_of, load_module as _load_module, resolve_lanes
 from .fpga_common import (
     REPOSITORY as _REPOSITORY, MonitorBackend, architectural_size, build_versions,
     missing_reason, write_register as _write_register,
@@ -130,7 +130,7 @@ def incompatibility(case: dict, version: str = DEFAULT_VERSION) -> str | None:
     model_module = _load_module('gpu_fpga_launch_validation', model_path)
     try:
         model = model_module.System(architectural_size(monitor), 8, 8)
-        model.configure_warps(case['warp_config'])
+        model.configure_warps(resolve_lanes(case['warp_config'], 8))
         if any(w.workgroup_id > 0xffffffff for w in model.streaming_multiprocessor.warps):
             return 'workgroup_id over 32 bits'
     except (ValueError, TypeError) as error:

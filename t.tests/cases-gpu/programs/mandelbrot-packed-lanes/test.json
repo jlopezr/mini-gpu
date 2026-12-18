@@ -1,0 +1,18 @@
+{
+  "architecture": "gpu",
+  "requires": ["mul_div", "gpu_ids"],
+  "name": "gpu-mandelbrot-packed-lanes",
+  "slow": "imagen completa de 320x240 con multiplicación empaquetada, para cualquier número de lanes",
+  "program": "mandelbrot.asm",
+  "warp_config": "warps.json",
+  "max_instructions": 50000000,
+  "timeout_seconds": 300,
+  "expect": {
+    "halted": true,
+    "error": false,
+    "error_code": 0,
+    "memory_dumps": [
+      {"address": "0x00004000", "file": "../mandelbrot-packed/expected.bin"}
+    ]
+  }
+}

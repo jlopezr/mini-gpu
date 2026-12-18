@@ -15,6 +15,7 @@ from pathlib import Path
 from types import ModuleType
 
 from backends import board
+from backends.common import resolve_lanes
 from backends import sim_sys as sim_sys_backend
 from backends import fpga_cpu as fpga_cpu_backend
 from backends import fpga_sys as fpga_sys_backend
@@ -286,6 +287,28 @@ def generate_missing_data_file(path: Path) -> None:
                 return
 
 
+MAX_LANES = 8
+
+
+def load_lane_variants(directory: Path, template: str) -> dict[int, bytes]:
+    """Los esperados de un caso que depende de N: `template` lleva `{lanes}`.
+
+    Se prueba de 1 a MAX_LANES y se queda lo que existe, que es lo que el caso sabe
+    hacer (un kernel puede no valer para todos los N). Si no hay ninguno, se llama una
+    sola vez al generador, que escribe todos los que soporta de golpe."""
+    paths = {lanes: directory / template.replace("{lanes}", str(lanes))
+             for lanes in range(1, MAX_LANES + 1)}
+    if not any(path.exists() for path in paths.values()):
+        generate_missing_data_file(paths[1])
+    variants: dict[int, bytes] = {
+        lanes: load_data_file(path) for lanes, path in paths.items() if path.exists()}
+    if not variants:
+        raise ValueError(f"Ningun esperado para {template} (de 1 a {MAX_LANES} lanes)")
+    if len({len(data) for data in variants.values()}) != 1:
+        raise ValueError(f"Los esperados de {template} no miden lo mismo")
+    return variants
+
+
 def load_data_file(path: Path) -> bytes:
     """Load raw bytes, or little-endian 32-bit words from a textual .hex file."""
     if not path.exists():
@@ -390,6 +413,16 @@ def compare_result(case: dict, result: dict, backend_name: str) -> list[str]:
             )
 
     for memory_range, expected_data in expected["memory"].items():
+        variants = expected.get("memory_by_lanes", {}).get(memory_range)
+        if variants is not None:
+            # Las lanes de verdad: las que informa el backend (la placa, de GPU_CAPS)
+            # o, si no dice nada, las del caso.
+            lanes = result.get("lanes") or case_lanes(case)
+            if lanes not in variants:
+                errors.append(f"{backend_name}: el caso no tiene esperado para {lanes} lanes "
+                              f"(tiene {sorted(variants)})")
+                continue
+            expected_data = variants[lanes]
         actual_data = result["memory"][memory_range]
         difference = first_memory_difference(expected_data, actual_data)
         if difference is not None:
@@ -912,9 +945,18 @@ def load_case(path: Path, architecture: str | None = None) -> dict:
         initial_memory.append((address, data))
 
     expected_memory = {}
+    expected_by_lanes = {}
     for item in expected_raw.get("memory_dumps", []):
         address = parse_integer(item["address"], "dirección de dump")
-        data = load_data_file(directory / item["file"])
+        if "{lanes}" in item["file"]:
+            # Depende de N: se guardan todas las variantes, y `memory` lleva la del
+            # `warp_size` del caso para que lo demas (rangos, tamaños) no cambie.
+            variants = load_lane_variants(directory, item["file"])
+            declared = parse_integer((warp_config or {}).get("warp_size", 8), "warp_size")
+            data = variants.get(declared, next(iter(variants.values())))
+            expected_by_lanes[(address, len(data))] = variants
+        else:
+            data = load_data_file(directory / item["file"])
         if not data:
             raise ValueError(f"El dump esperado {item['file']} está vacío")
         if address + len(data) > ARCHITECTURAL_MEMORY_SIZE:
@@ -1042,6 +1084,7 @@ def load_case(path: Path, architecture: str | None = None) -> dict:
             ),
             "registers": registers,
             "memory": expected_memory,
+            "memory_by_lanes": expected_by_lanes,
             "video": expected_video,
             "frame": expected_frame,
         },
@@ -1637,6 +1680,13 @@ def run_measurements(case_paths, versiones, args, upload_policy) -> int:
     return 0
 
 
+def case_lanes(case: dict) -> int:
+    """Las lanes por warp que declara el caso (`warp_size` de su warp_config)."""
+    config = case["warp_config"]
+    if not isinstance(config, dict):
+        return 8
+    return parse_integer(config.get("warp_size", 8), "warp_size")
+
 def backend_arguments(case: dict, backend_name: str, args) -> dict:
     """Los argumentos de `backend.run` para un caso.
 
@@ -1659,7 +1709,10 @@ def backend_arguments(case: dict, backend_name: str, args) -> dict:
         # los demas backends antes de llegar aqui.
         **({"input_script": case["input_script"]}
            if case.get("input_script") is not None else {}),
-        **({"warp_config": case["warp_config"]}
+        # pga-sys sustituye $NUM_LANES con el NUM_LANES real de la placa; los demas,
+        # con el warp_size del caso (resolve_lanes en backends/common.py).
+        **({"warp_config": case["warp_config"] if backend_name == "fpga-sys"
+                           else resolve_lanes(case["warp_config"], case_lanes(case))}
            if case["architecture"] == "gpu" else {}),
         **({"observation_fields": set(case["expected"]["observations"])}
            if backend_name in ("fpga-gpu", "fpga-sys") else {}),
