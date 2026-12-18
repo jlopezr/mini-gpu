@@ -11,8 +11,9 @@ algun dia hay una FPGA mayor.
 - **Los puertos siguen siendo de 8 lanes** (mascaras de 8 bits, buses de 256): solo se
   instancian `NUM_LANES` lanes y bancos de registros; las demas devuelven 0 y las
   mascaras se recortan con `LANE_MASK` para que la sintesis pode lo que cuelga de
-  ellas. Consecuencia visible: escribir `ACTIVE = 0xFF` en un warp se lee de vuelta
-  como `0x0F`.
+  ellas. Consecuencia visible: escribir en `ACTIVE` un 1 en una lane que no existe
+  (por ejemplo `0xFF` con 4 lanes) es un **error de MMIO** y no cambia el
+  descriptor (`ACTIVE_MASK` en `gpu_system.v`); el software usa `(1<<N)-1`.
 - **`GETTID = warp_id * NUM_LANES + lane`** (`isa.md` §3), sin huecos. Antes era
   `warp*8 + lane`.
 - **Bancos** (`gpu_alu_tb`, `gpu_core_tb`, `gpu_barrier_tb`, `gpu_jump_tb`,

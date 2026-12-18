@@ -1159,7 +1159,7 @@ conserve los descriptores, y que un warp se pueda relanzar sin reescribirlo.
 
 | Operación | Efecto | Es error si |
 |---|---|---|
-| Escribir un descriptor, `LOGICAL_WARP_ID` o `WARP_ARG` | cambia el descriptor; no toca el estado de ejecución | el warp no existe, **o ese warp está vivo**. Con otros warps vivos, es válido |
+| Escribir un descriptor, `LOGICAL_WARP_ID` o `WARP_ARG` | cambia el descriptor; no toca el estado de ejecución | el warp no existe, **o ese warp está vivo**. Con otros warps vivos, es válido. En `ACTIVE`, también es error poner a 1 una lane que no existe (§14.2) |
 | `RUN` | arranca todos los warps con `ACTIVE != 0` y limpia **solo su** bit de `WARP_DONE` | hay algún warp vivo, o ninguno tiene `ACTIVE != 0` |
 | `WARP_START` | arranca los warps cuyo bit está a uno y limpia su bit de `WARP_DONE` | cualquiera de los bits pedidos es de un warp inexistente, ya vivo o con `ACTIVE == 0` |
 | `RESET` | pone a cero `WARP_LIVE` y `WARP_DONE` y descarta pilas, esperas, barreras y errores | nunca. Conserva descriptores, `LOGICAL_WARP_ID` y `WARP_ARG` |
@@ -1196,7 +1196,10 @@ el bloque con registros adicionales.
 
 Máscara inicial de lanes. Para 8 lanes: `0x00` deshabilitado, `0x01` solo la
 lane 0, `0x0F` las cuatro primeras, `0xFF` las ocho. Los bits por encima de
-`NUM_LANES` deben ser cero.
+`NUM_LANES` deben ser cero: **escribir un 1 en una lane que no existe es un
+error de MMIO** y no cambia el descriptor. Por eso el software construye la
+máscara de «todas las lanes» como `(1 << NUM_LANES) - 1`, con `NUM_LANES` leído
+de `GPU_CAPS`, y no escribe `0xFF` a ciegas.
 
 > **`ACTIVE == 0` significa descriptor deshabilitado para `RUN`.**
 

@@ -288,6 +288,13 @@ module gpu_core_tb #(parameter integer NUM_LANES = 8);
         expect_write_error("WARP_START de un warp inexistente", WSTART, 32'h100);
         expect_write_error("WARP_START con warp valido e inexistente", WSTART, 32'h104);
         expect_read("WARP_LIVE tras el segundo error", LIVE, 32'h0);
+        // ACTIVE con una lane que no existe es error y no cambia el descriptor.
+        expect_write_error("ACTIVE con la lane NUM_LANES", WARPS + 16 * 3 + 4, 32'h1 << NUM_LANES);
+        expect_write_error("ACTIVE con todo a 1", WARPS + 16 * 3 + 4, 32'hffff_ffff);
+        expect_read("ACTIVE intacto tras el error", WARPS + 16 * 3 + 4, 32'h0);
+        expect_write_ok("ACTIVE con todas las lanes que hay", WARPS + 16 * 3 + 4, (32'h1 << NUM_LANES) - 32'h1);
+        expect_read("ACTIVE leido igual que escrito", WARPS + 16 * 3 + 4, (32'h1 << NUM_LANES) - 32'h1);
+        expect_write_ok("apagar warp 3 otra vez", WARPS + 16 * 3 + 4, 32'd0);
         repeat (200) @(negedge gclk);
         check_out("todo o nada", 8'b0000_0000);
 

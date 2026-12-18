@@ -85,6 +85,7 @@ module gpu_system #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_P
     localparam [31:0] GPU_ISA_VALUE     = 32'h0000_000f;   // perfil de la 29
     localparam [31:0] GPU_FEATURES_VALUE= 32'd0;
     localparam [31:0] GPU_CAPS_VALUE    = {16'd0, NUM_LANES[7:0], 8'd8};   // 8 warps, NUM_LANES lanes
+    localparam [31:0] ACTIVE_MASK       = (32'd1 << NUM_LANES) - 32'd1;    // bits de ACTIVE que existen
 
     // Comandos de GPU_CONTROL.
     localparam CTRL_RUN = 0, CTRL_HALT = 1, CTRL_RESUME = 2, CTRL_STEP = 3, CTRL_RESET = 4;
@@ -304,7 +305,11 @@ module gpu_system #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_P
             // SIMT_STATE (+0xC de cada descriptor) es de solo lectura. Un
             // descriptor (y los dos arrays) se escribe mientras SU warp no este
             // vivo; los de otros warps no importan (mmio.md §14.1).
-            if (writing && (cfg_warp_live || (cfg_desc && address[3:2] == 2'd3))) mmio_bad = 1'b1;
+            // ACTIVE (+0x4) con un bit a 1 por encima de NUM_LANES tambien es
+            // error: una lane que no existe no se puede activar (mmio.md §14.2).
+            if (writing && (cfg_warp_live || (cfg_desc && address[3:2] == 2'd3)
+                            || (cfg_desc && address[3:2] == 2'd1
+                                && (write_data & ~ACTIVE_MASK) != 32'd0))) mmio_bad = 1'b1;
         end else if (sel_warps) begin
             mmio_bad = 1'b1;                   // resto del bloque: no hay nada
         end else if (sel_simt) begin
