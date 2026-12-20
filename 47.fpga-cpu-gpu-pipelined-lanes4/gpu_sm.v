@@ -673,12 +673,18 @@ module gpu_sm #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_PATH_
     end
     wire x_would_fault = x_completes && alu_fault;
     wire x_control_complete = x_control && x_completes && !alu_fault;
+    // Un solo pulso de captura: mientras el paquete joven (salto o fallo) espera
+    // en WB a que retire la carga anterior, ya no escribe wb_q y no puede tapar a
+    // MEM. Sin esto, un salto con una carga pendiente se interbloquea.
+    wire x_control_capture = x_control_complete && (!wb_q_valid || !wb_q_ready);
+    wire x_fault_capture = x_would_fault &&
+        !(wb_q_valid && wb_q_source==WB_XFAULT);
     // Una respuesta puede entrar mientras X itera, pero no en el flanco que
     // CREA un packet de X: ambos productores escriben wb_q. Si el packet joven
     // ya existe, la respuesta debe poder entrar incluso al completar X, pues
     // precisamente MEM es quien lo desbloquea para retirar en orden.
     assign lsu_rsp_ready = !mem_q_valid && !x_writes_this_cycle &&
-        !x_nop_wb_capture && !x_control_complete && !x_would_fault;
+        !x_nop_wb_capture && !x_control_capture && !x_fault_capture;
     // La respuesta ya esta en la frontera de la LSU, pero MEM/WB aun no puede
     // aceptarla por un productor competidor o una respuesta previa.
     assign lsu_rsp_blocked = lsu_rsp_valid && !lsu_rsp_ready;
@@ -853,7 +859,7 @@ module gpu_sm #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_PATH_
                 wb_q_indirect_target<=0; wb_q_indirect_diverges<=0;
                 wb_q_fault_code<=ERROR_NONE; wb_q_fault_lane<=0; wb_q_fault_lane_valid<=0;
                 wb_q_fault_wait_x<=0;
-            end else if (x_control_complete) begin
+            end else if (x_control_capture) begin
                 // Las ramas sin enlace crean aqui el packet; JAL/JALR solo
                 // completan los campos de control del packet ya capturado.
                 if (!wb_q_valid) begin
@@ -867,7 +873,7 @@ module gpu_sm #(parameter SIMT_DEPTH=8, SIMT_REGION_DEPTH=SIMT_DEPTH, SIMT_PATH_
                 wb_q_branch_target<=x_branch_target;
                 wb_q_indirect_target<=indirect_target;
                 wb_q_indirect_diverges<=indirect_diverges;
-            end else if (x_would_fault) begin
+            end else if (x_fault_capture) begin
                 // X solo detecta el error. WB recibe una instantánea completa
                 // y es el único que cambia el estado arquitectónico de fallo.
                 wb_q_valid<=1; wb_q_ready<=1; wb_q_source<=WB_XFAULT;

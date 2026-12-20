@@ -352,6 +352,16 @@ module gpu_core_tb #(parameter integer NUM_LANES = 8);
         expect_write_error("RUN sin descriptores", CONTROL, C_RUN);
         expect_read("STATUS", STATUS, ST_IDLE);
 
+        // ---- 8. Salto con una carga pendiente ----
+        // LOAD R1,R0,0 ; BRA L ; ADDI R2,R0,1 ; L: EXIT. El salto espera en WB a
+        // que retire la carga, y mientras tanto no puede tapar su respuesta.
+        do_reset;
+        mem[32'h300 / 16] = {32'hcc00_0000, 32'h4440_0001, 32'hbc00_0001, 32'h5420_0000};
+        // Los ocho warps a la vez: con uno solo la carga llega antes que el salto.
+        for (i = 0; i < 8; i = i + 1) desc(i, 32'h300, ((32'd1 << NUM_LANES) - 32'd1));
+        expect_write_ok("WARP_START salto tras LOAD", WSTART, 32'hff);
+        for (i = 0; i < 8; i = i + 1) wait_done_bit(i, "salto con LOAD pendiente");
+
         $display("GPU_CORE: OK (hito 2)");
         $finish;
     end
