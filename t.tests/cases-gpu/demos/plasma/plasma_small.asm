@@ -93,12 +93,18 @@
 video_ready:
         BAR                     ; nadie lee FB_BACK antes de que este escrito
 
+        .include "../nthreads.inc"
+        ADD   R31, R3, R0         ; R31 = hilos (64 con 8 lanes, 32 con 4)
+        LI    R29, 3840
+        DIV   R29, R29, R31       ; R29 = palabras por hilo
+        MOVI  R2, 0             ; t = 0 otra vez: nthreads.inc usa R2
+
 frame_loop:
         LOAD  R19, R30, MMIO_VIDEO_FB_BACK_OFF     ; R19 = FB_BACK (0x80000004): donde toca dibujar
         ADD   R3, R1, R0        ; x2 = tid
         MOVI  R4, 0             ; y  = 0
         ADD   R5, R1, R0        ; w  = tid
-        MOVI  R6, 60            ; palabras por hilo: 24 filas en vez de 240
+        ADD   R6, R29, R0       ; palabras por hilo
         SHR   R16, R4, R26      ; gy = y >> 2
         MUL   R18, R16, R23     ; gy ya colocado en bits 10:5
 
@@ -132,8 +138,8 @@ pix_loop:
         ADD   R14, R19, R14
         STORE R11, R14, 0
 
-        ADDI  R5, R5, 64        ; siguiente palabra de este hilo
-        ADDI  R3, R3, 64
+        ADD   R5, R5, R31       ; siguiente palabra de este hilo
+        ADD   R3, R3, R31
         BLT   R3, R21, no_wrap
         SUB   R3, R3, R21       ; cruzo el final de la fila
         ADDI  R4, R4, 1

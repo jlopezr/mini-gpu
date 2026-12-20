@@ -31,8 +31,11 @@ video_ready:
 
         ; Limpiar los dos buffers una sola vez. Cada hilo borra 1200 palabras:
         ; 2 buffers * 38400 palabras / 64 hilos.
+        .include "../nthreads.inc"
+        ADD   R20, R3, R0         ; R20 = hilos (64 con 8 lanes, 32 con 4)
+        LI    R6, 76800
+        DIV   R6, R6, R20         ; palabras que borra cada hilo
         ADD   R3, R1, R0
-        MOVI  R6, 1200
         MOVHI R8, 0x0010
         MOVHI R9, 0x0014
 clear_loop:
@@ -42,7 +45,7 @@ clear_loop:
         STORE R0, R11, 0
         ADD   R11, R9, R7
         STORE R0, R11, 0
-        ADDI  R3, R3, 64
+        ADD   R3, R3, R20
         ADDI  R6, R6, -1
         BNE   R6, R0, clear_loop
         BAR
@@ -56,7 +59,10 @@ frame_loop:
         MOVI  R4, 8
         MOVI  R5, 1296             ; 8*160 + 16
         ADD   R5, R5, R1
-        MOVI  R6, 448
+        LI    R20, nthreads_word
+        LOAD  R20, R20, 0         ; R20 = hilos
+        LI    R6, 28672
+        DIV   R6, R6, R20         ; palabras por hilo
 
 word_loop:
         ADDI  R7, R3, 16
@@ -122,8 +128,8 @@ right_done:
         ADD   R8, R19, R8
         STORE R11, R8, 0
 
-        ADDI  R5, R5, 64
-        ADDI  R3, R3, 64
+        ADD   R5, R5, R20
+        ADD   R3, R3, R20
         MOVI  R8, 128
         BLT   R3, R8, no_wrap
         SUB   R3, R3, R8

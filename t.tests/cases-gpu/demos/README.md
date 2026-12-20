@@ -19,5 +19,8 @@ con `test.json` y `warps.json` (la configuración de warps).
 va y `vector` no, el fallo está en la LSU o la SDRAM y no en el fetch; si van los
 dos, el camino completo está vivo.
 
+`plasma` y `cube-solid` no dan por hecho 64 hilos: [`nthreads.inc`](nthreads.inc)
+los cuenta al arrancar (8 warps por las lanes de la GPU) con solo ISA base.
+
 Las variantes para ISAs anteriores llevan `.legacy-<prototipos>.asm` y no se
 ejecutan (ver el [README de `t.tests`](../../README.md)).

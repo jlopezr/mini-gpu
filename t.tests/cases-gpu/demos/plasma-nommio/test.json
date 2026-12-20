@@ -6,17 +6,17 @@
   "requires": [
     "large_memory"
   ],
-  "max_instructions": 303760,
+  "max_instructions": 304128,
   "expect": {
     "halted": true,
     "error": false,
     "error_code": "0x00",
-    "instructions_executed": 151880,
+    "instructions_executed": 152064,
     "warps": {
       "0": {
-        "pc": 236,
+        "pc": 356,
         "active_mask": 0,
-        "instructions_executed": 18985,
+        "instructions_executed": 19009,
         "registers": {
           "0": {
             "R2": 1,
@@ -67,9 +67,9 @@
         }
       },
       "1": {
-        "pc": 236,
+        "pc": 356,
         "active_mask": 0,
-        "instructions_executed": 18985,
+        "instructions_executed": 19009,
         "registers": {
           "0": {
             "R1": 8,
@@ -122,9 +122,9 @@
         }
       },
       "2": {
-        "pc": 236,
+        "pc": 356,
         "active_mask": 0,
-        "instructions_executed": 18985,
+        "instructions_executed": 19009,
         "registers": {
           "0": {
             "R1": 16,
@@ -177,9 +177,9 @@
         }
       },
       "3": {
-        "pc": 236,
+        "pc": 356,
         "active_mask": 0,
-        "instructions_executed": 18985,
+        "instructions_executed": 19007,
         "registers": {
           "0": {
             "R1": 24,
@@ -232,9 +232,9 @@
         }
       },
       "4": {
-        "pc": 236,
+        "pc": 356,
         "active_mask": 0,
-        "instructions_executed": 18985,
+        "instructions_executed": 19009,
         "registers": {
           "0": {
             "R1": 32,
@@ -287,9 +287,9 @@
         }
       },
       "5": {
-        "pc": 236,
+        "pc": 356,
         "active_mask": 0,
-        "instructions_executed": 18985,
+        "instructions_executed": 19007,
         "registers": {
           "0": {
             "R1": 40,
@@ -342,9 +342,9 @@
         }
       },
       "6": {
-        "pc": 236,
+        "pc": 356,
         "active_mask": 0,
-        "instructions_executed": 18985,
+        "instructions_executed": 19007,
         "registers": {
           "0": {
             "R1": 48,
@@ -397,9 +397,9 @@
         }
       },
       "7": {
-        "pc": 236,
+        "pc": 356,
         "active_mask": 0,
-        "instructions_executed": 18985,
+        "instructions_executed": 19007,
         "registers": {
           "0": {
             "R1": 56,
