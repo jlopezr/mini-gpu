@@ -62,6 +62,9 @@
 #define CHUNKS_Z (GH / CHUNK)
 #define VIEW 1200.0f
 #define LOD_FAR 300.0f /* más lejos, los árboles sin tronco y el pino de una pieza */
+#define BB_CAR 200.0f  /* aún más lejos, billboards: coches rivales y vacas... */
+#define BB_COW 200.0f
+#define BB_TREE 400.0f /* ...y árboles */
 #define LAPS 3
 #define OFFROAD_V 2.0f /* fuera del asfalto, la velocidad máxima (60 km/h en el marcador) */
 #define MAX_TRAFFIC 3
@@ -102,6 +105,7 @@ typedef struct {
     float x, z, h, a, s, r; /* posición, giro, escala y radio para chocar */
     const PShape *shape;
     int kind, phase; /* phase: una vaca no pasta al compás de las demás */
+    int flat;        /* se está dibujando como billboard */
 } Prop;
 
 static PShape chunks[CHUNKS_Z][CHUNKS_X];
@@ -125,6 +129,7 @@ typedef struct {
     float pass_lane;          /* el carril por el que adelanta: el contrario al del que estorba */
     int truck;
     const PShape *shape;
+    int flat; /* se está dibujando como billboard */
 } Vehicle;
 
 static Vehicle traffic[MAX_TRAFFIC];
@@ -1425,6 +1430,7 @@ static void add_prop(float x, float z, float a, float s, float r, const PShape *
     p->shape = shape;
     p->kind = kind;
     p->phase = (int)(rnd() * 1000.0f);
+    p->flat = 0;
 }
 
 static void build_props(void) {
@@ -2224,6 +2230,34 @@ static int visible(float x, float z, float r) {
     return absf(side) < ahead * 0.85f + r;
 }
 
+/* Billboards: de lejos, un modelo de decenas de triángulos cubre unos pocos píxeles. En su lugar, una figura plana
+   en el plano XY (y hacia abajo), girada con cam_a para que quede de frente. Con la profundidad de siempre. */
+static const unsigned short bb_idx[18] = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11};
+#define BILLBOARD(name, r, g, b, n, ...)                                  \
+    static const float name##_p[] = {__VA_ARGS__};                        \
+    static const PShapeGroup name##_g[1] = {{r, g, b, 3 * ((n) - 2)}};    \
+    static const PShape name = {name##_p, n, bb_idx, 3 * ((n) - 2), name##_g, 1, 0};
+BILLBOARD(bb_blue, 35, 80, 190, 4, -8.0f, 0.0f, 0.0f, 8.0f, 0.0f, 0.0f, 8.0f, -9.0f, 0.0f, -8.0f, -9.0f, 0.0f)
+BILLBOARD(bb_yellow, 215, 175, 30, 4, -8.0f, 0.0f, 0.0f, 8.0f, 0.0f, 0.0f, 8.0f, -9.0f, 0.0f, -8.0f, -9.0f, 0.0f)
+BILLBOARD(bb_truck, 195, 110, 35, 4, -8.0f, 0.0f, 0.0f, 8.0f, 0.0f, 0.0f, 8.0f, -22.0f, 0.0f, -8.0f, -22.0f, 0.0f)
+BILLBOARD(bb_tree, 48, 92, 32, 4, 0.0f, -4.0f, 0.0f, 8.0f, -13.0f, 0.0f, 0.0f, -22.0f, 0.0f, -8.0f, -13.0f, 0.0f)
+BILLBOARD(bb_pine, 30, 70, 38, 3, -6.0f, -2.0f, 0.0f, 6.0f, -2.0f, 0.0f, 0.0f, -26.0f, 0.0f)
+/* La vaca, en tres franjas seguidas: blanco, la mancha y blanco. */
+static const float bb_cow_p[36] = {
+    -4.0f, -2.0f, 0.0f, -1.0f, -2.0f, 0.0f, -1.0f, -10.0f, 0.0f, -4.0f, -10.0f, 0.0f,
+    -1.0f, -2.0f, 0.0f, 2.0f, -2.0f, 0.0f, 2.0f, -10.0f, 0.0f, -1.0f, -10.0f, 0.0f,
+    2.0f, -2.0f, 0.0f, 4.0f, -2.0f, 0.0f, 4.0f, -10.0f, 0.0f, 2.0f, -10.0f, 0.0f};
+static const PShapeGroup bb_cow_g[3] = {{180, 180, 176, 6}, {35, 35, 35, 12}, {180, 180, 176, 18}};
+static const PShape bb_cow = {bb_cow_p, 12, bb_idx, 18, bb_cow_g, 3, 0};
+
+/* ¿Billboard a esta distancia? Con un margen del 10 % a cada lado del límite según como esté ahora (flat): un
+   objeto justo en él no cambia de modelo a cada frame. */
+static int billboard(int flat, float x, float z, float limit) {
+    float dx = x - cam_x, dz = z - cam_z;
+    limit *= flat ? 0.9f : 1.1f;
+    return dx * dx + dz * dz > limit * limit;
+}
+
 static void draw_world(void) {
     int ci, cj, i, far;
     Prop *p;
@@ -2243,14 +2277,23 @@ static void draw_world(void) {
         pushMatrix();
         translate(p->x, -p->h, p->z);
         if (p->kind == PROP_COW) { /* pasta y de vez en cuando levanta la cabeza; se va girando */
+            p->flat = billboard(p->flat, p->x, p->z, BB_COW);
+            if (p->flat) {
+                rotateY(cam_a);
+                shape(&bb_cow);
+                popMatrix();
+                continue;
+            }
             rotateY(p->a + 0.6f * mgl_sin_fast((anim + p->phase) * 0.004f));
             shape((anim + p->phase) % 500 < 380 ? &cow_down : &cow_up);
             popMatrix();
             continue;
         }
-        rotateY(p->a);
+        p->flat = p->kind == PROP_TREE && billboard(p->flat, p->x, p->z, BB_TREE);
+        rotateY(p->flat ? cam_a : p->a);
         scale(p->s);
-        shape(!far ? p->shape : p->shape == &pine ? &pine_far : &tree_far);
+        if (p->flat) shape(p->shape == &pine ? &bb_pine : &bb_tree);
+        else shape(!far ? p->shape : p->shape == &pine ? &pine_far : &tree_far);
         if (p->kind == PROP_LIGHTHOUSE) { /* el haz que gira: dos cuñas de luz */
             rotateY(anim * 0.03f);
             fill(255, 245, 185);
@@ -2274,11 +2317,14 @@ static void draw_world(void) {
     }
     for (i = 0; i < MAX_TRAFFIC; i++) {
         if (!visible(traffic[i].x, traffic[i].z, 20.0f)) continue;
+        traffic[i].flat = billboard(traffic[i].flat, traffic[i].x, traffic[i].z, BB_CAR);
         pushMatrix();
         translate(traffic[i].x, -traffic[i].h, traffic[i].z);
-        rotateY(traffic[i].a);
+        rotateY(traffic[i].flat ? cam_a : traffic[i].a);
         scale(car_scale);
-        shape(traffic[i].shape);
+        if (traffic[i].flat)
+            shape(traffic[i].shape == &car_blue ? &bb_blue : traffic[i].shape == &car_yellow ? &bb_yellow : &bb_truck);
+        else shape(traffic[i].shape);
         popMatrix();
     }
     if (cam_mode != CAM_COCKPIT) {
