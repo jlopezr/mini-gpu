@@ -17,8 +17,9 @@ typedef struct {
     unsigned int sprite_count;
 } mgl_gpu_job_t;
 
-/* Valida el trabajo y lo ejecuta: en MiniGPU, un warp de 8 lanes (KERNEL(mgl_render), compilado con mini-lcc);
-   en el host, las 8 lanes una tras otra en la CPU (emulacion funcional, no SIMT). MGL_OK o MGL_ERR_ARGUMENT. */
+/* Valida el trabajo y lo ejecuta: en MiniGPU, un warp de las lanes que haya (KERNEL(mgl_render), compilado con
+   mini-lcc); en el host, MGL_GPU_LANES lanes una tras otra en la CPU (emulacion funcional, no SIMT). MGL_OK o
+   MGL_ERR_ARGUMENT. */
 int mgl_gpu_render(const mgl_gpu_job_t *job);
 
 /* Host adapter for the command buffer's local sprite registry (V1); descriptors must outlive execution. */

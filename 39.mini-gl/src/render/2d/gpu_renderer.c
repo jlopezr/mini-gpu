@@ -20,15 +20,17 @@ typedef char mgl_gpu_check_u16[(sizeof(mgl_color_t) == 2) ? 1 : -1];
 /* El raster de V0, compilado aqui por lanes: cada lane dibuja solo sus columnas (raster.c). En la GPU, la lane
    es __gpu_lane; en el host las lanes van una tras otra y es una variable. */
 #define MGL_RASTER_LANES
-/* Warps del lanzamiento (potencia de dos, hasta 8): las columnas se reparten entre 8 * MGL_GPU_WARPS hilos. */
+/* Warps del lanzamiento (potencia de dos, hasta 8): las columnas se reparten entre todos los hilos, warps x lanes
+   (las lanes son las de la GPU, potencia de dos; en el host se emulan MGL_GPU_LANES). */
 #ifndef MGL_GPU_WARPS
 #define MGL_GPU_WARPS 1
 #endif
-#define RASTER_STRIDE (8 * MGL_GPU_WARPS)
 #ifdef __MINIGPU__
 #include "gpu.h"
 #define RASTER_LANE __gpu_tid
+#define RASTER_STRIDE __gpu_nthreads
 #else
+#define RASTER_STRIDE (MGL_GPU_LANES * MGL_GPU_WARPS)
 #define NOALIAS(p) ((void)0)
 static int host_lane;
 #define RASTER_LANE host_lane
@@ -168,7 +170,7 @@ static void render(const mgl_gpu_job_t *j) {
 }
 
 #ifdef __MINIGPU__
-/* Un warp de 8 lanes; el trabajo ya esta validado por la CPU. */
+/* MGL_GPU_WARPS warps; el trabajo ya esta validado por la CPU. */
 void KERNEL(mgl_render)(const mgl_gpu_job_t *j) {
     render(j);
 }
