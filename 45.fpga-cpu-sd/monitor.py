@@ -458,8 +458,8 @@ def parse_address(value: str) -> int:
     `read-byte`: exactamente la lectura desgarrada que `read_word` existe para
     evitar.
 
-    Al contrario que la memoria, estos registros responden también con la CPU
-    en marcha, que es lo que permite leer el contador de frames o mover el
+    La memoria y estos registros responden también con la CPU en marcha, que
+    es lo que permite leer el contador de frames o mover el
     framebuffer mientras un programa dibuja.
     """
     try:
@@ -488,48 +488,19 @@ def test_pattern(number: int, address: int, length: int) -> bytes:
     return bytes(0xAA if (address + offset) & 1 else 0x55 for offset in range(length))
 
 
-# Los comandos que tocan la memoria del sistema. Todos empiezan por una
-# dirección y ninguno de los demás la tiene, que es lo que permite hacer la
-# comprobación de `require_halted` en UN sitio (ver `main`) en vez de
-# repetirla en las siete ramas del despacho.
-MEMORY_COMMANDS = frozenset({
-    "write-byte",
-    "read-byte",
-    "read-word",
-    "write-word",
-    "write-block",
-    "read-block",
-    "verify",
-    "memory-test",
-})
+def require_halted(client: MonitorClient, command: str) -> None:
+    """Para los comandos destructivos: el programa en marcha se quedaria sin memoria.
 
-
-def require_halted(client: MonitorClient, command: str, address: int) -> None:
-    """La SDRAM sólo se deja tocar por el monitor con el núcleo parado.
-
-    No es sólo cosa de las escrituras: en el adaptador, la rama de SDRAM
-    contesta `mem_error` si `!cpu_halted` sin mirar si la petición era de
-    lectura (`monitor_mem_adapter_128.v`, el `else if (!cpu_halted ||
-    !init_done || !address_in_sdram)`). Así que `read-block` y `verify`
-    fallaban igual de mal que `write-block`, y el cliente traducía el `ff` a
-    "The FPGA rejected the command": verdad, pero no dice lo único que hay que
-    hacer.
-
-    Se PREGUNTA en vez de parar por las bravas. Un `halt` automático mataría
-    la demo que estuviera corriendo, y quien lanza un test destructivo quiere
-    enterarse de eso antes y no después.
-
-    El MMIO queda fuera a propósito, y sale antes de hablar con la placa: esos
-    registros responden en marcha --es justo cuando tiene gracia mirarlos-- y
-    así `capture-frames`, que lee los registros de vídeo de cuatro en cuatro
-    bytes, no paga una consulta de estado por cada byte.
+    El resto de accesos a memoria valen con la CPU corriendo: desde la 45 el
+    adaptador (`monitor_mem_adapter_128.v`) no mira `cpu_halted` para admitirlos,
+    que es lo que usa `/pc`. La coherencia es cosa de quien lee o escribe: lo
+    ultimo que escribio la CPU puede seguir en su bufer de escrituras hasta su
+    siguiente acceso MMIO, y lo que escribe el PC puede seguir viejo en su
+    D-cache hasta que el programa la invalide.
     """
-    if MMIO_BASE <= address <= MMIO_LIMIT:
-        return
     if not client.get_status().halted:
         raise MonitorError(
-            f"{command} necesita la CPU parada: el monitor no puede leer ni "
-            f"escribir memoria con el núcleo en marcha. Ejecuta "
+            f"{command} machaca la memoria del programa en marcha. Ejecuta "
             f"`monitor.py halt` (o `reset`) antes."
         )
 
@@ -642,12 +613,8 @@ def main() -> int:
                 if applied is not None:
                     print(f"SDRAM phase: {applied} (version.json)", file=sys.stderr)
 
-            # Antes de nada, y una sola vez: si el comando toca memoria y la
-            # CPU sigue corriendo, decirlo con esas palabras en vez de dejar
-            # que la placa conteste `ff` mas abajo.
-            if args.command in MEMORY_COMMANDS:
-                require_halted(
-                    client, args.command, parse_address(args.arguments[0]))
+            if args.command == "memory-test":
+                require_halted(client, args.command)
 
             if args.command == "ping":
                 client.ping()
