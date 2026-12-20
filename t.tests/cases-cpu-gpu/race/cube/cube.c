@@ -57,12 +57,12 @@ Face cube_faces[3];
 #undef COL_FIRST
 #undef COL_STEP
 
-/* ---- la GPU buena: un warp por fila, una lane por columna de cada ocho ---- */
+/* ---- la GPU buena: un warp por fila, cada lane de N, una columna de cada N ---- */
 #define NAME KERNEL(cube_good)
 #define ROW_FIRST __gpu_lwarp
 #define ROW_STEP NWARPS
 #define COL_FIRST __gpu_lane
-#define COL_STEP 8
+#define COL_STEP (__gpu_nthreads >> 3)    /* las lanes de la GPU: hay NWARPS = 8 warps */
 #include "cube_body.h"
 #undef NAME
 #undef ROW_FIRST

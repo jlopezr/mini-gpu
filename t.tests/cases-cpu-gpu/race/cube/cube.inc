@@ -479,8 +479,8 @@ cube_n_done:
     BRA      cube_n_row
 
 ; ---- método 2: la GPU bien puesta, un warp por fila ----
-; Cada lane hace las columnas l, l + 8, l + 16...; R13..R18 son los pasos por vuelta
-; (8 columnas): 8 ux, 8 vx de cada cara. R2 = 4 * lane, R31 = 8.
+; Cada lane de N hace las columnas l, l + N, l + 2N...; R13..R18 son los pasos por vuelta
+; (N columnas): N ux, N vx de cada cara. R2 = 4 * lane, R31 = N (lanes), R1 = 4 * N.
 cube_k_good:
     GETARG   R1
     GETLWARP R2
@@ -491,7 +491,7 @@ cube_k_good:
     LOAD     R19, R6, 0
     LOAD     R20, R6, 32
     LOAD     R21, R6, 64
-    MOVI     R31, 8
+    LOAD     R31, R1, 4                     ; nlanes: las pone gpu_run
     LOAD     R13, R6, 12
     MUL      R13, R13, R31
     LOAD     R14, R6, 16
@@ -510,6 +510,7 @@ cube_k_good:
     MOVI     R27, 5
     MOVI     R28, 2
     SHL      R2, R3, R28                    ; 4 * lane
+    SHL      R1, R31, R28                   ; 4 * N: el bloque ya no hace falta
     GETLWARP R25                            ; y = warp lógico
 cube_g_row:
     BGEU     R25, R26, cube_end
@@ -559,7 +560,7 @@ cube_g_row:
     MUL      R23, R25, R28
     ADD      R23, R23, R5
     ADD      R23, R23, R2                   ; f + la columna de esta lane
-    MOVI     R24, 20                        ; 160 columnas / 8 lanes
+    MOVI     R24, CUBE_COLS                 ; columnas que quedan (N divide a 160)
 cube_g_cell:
     SSY      cube_g_done
     BGEU     R7, R22, cube_g_m0
@@ -611,8 +612,8 @@ cube_g_done:
     ADD      R10, R10, R16
     ADD      R11, R11, R17
     ADD      R12, R12, R18
-    ADDI     R23, R23, 32
-    ADDI     R24, R24, -1
+    ADD      R23, R23, R1
+    SUB      R24, R24, R31
     BNE      R24, R0, cube_g_cell
     ADD      R25, R25, R4
     BRA      cube_g_row

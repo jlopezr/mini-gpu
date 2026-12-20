@@ -16,12 +16,13 @@
 ;
 ; Aquí un WARP entero pinta una fila de celdas y sus 8 lanes se reparten así:
 ;
-;     lane l  ->  celda  cx = 4*j + (l >> 1)      (j = 0..19, la vuelta del bucle)
+;     lane l  ->  celda  cx = (N/2)*j + (l >> 1)  (j, la vuelta del bucle; con N = 8, 0..19)
 ;                 palabra  l & 1 de esa celda
 ;
 ; Una celda son 2 palabras (8 bytes) por línea de píxeles, así que 4 celdas son 8
 ; palabras = 32 bytes seguidos, y un `STORE` de las 8 lanes escribe 32 bytes
-; contiguos y alineados: **2 transacciones de 16 bytes** en vez de 8. 4 800 celdas
+; contiguos y alineados: **2 transacciones de 16 bytes** en vez de 8. Con N lanes (2, 4 u
+; 8; el kernel las lee del bloque) cada STORE son N palabras y cx avanza N/2. 4 800 celdas
 ; x 4 líneas / 4 celdas por STORE x 2 = 9 600 transacciones por frame (un cuarto).
 ;
 ; Coste: las dos lanes de una celda calculan el mismo color, y el warp da 20 vueltas
@@ -131,6 +132,7 @@ failed:
 ;   R18 = lane >> 1 (celda dentro del grupo de 4)   R19 = lane * 4 (bytes)
 ;   R20 = 31  R21 = 5  R22 = 11  R23 = 6  R24 = 16  R25 = 60  R26 = 80
 ;   R27 = 1   R28 = 2560   R29 = 2
+;   R30 = 4*N (bytes por STORE)   R31 = N/2 (celdas por vuelta)
 gpu_k_render:
     GETARG   R1
     GETLWARP R2
@@ -150,6 +152,9 @@ gpu_k_render:
     MOVI     R28, 2560                      ; 4 líneas de 640 bytes
     MOVI     R29, 2
 
+    LOAD     R30, R1, 4                     ; N = nlanes (2, 4 u 8)
+    SHR      R31, R30, R27                  ; N/2 celdas por vuelta
+    SHL      R30, R30, R29                  ; 4*N bytes por STORE
     SHR      R18, R3, R27                   ; lane >> 1
     SHL      R19, R3, R29                   ; lane * 4
     ADDI     R5, R2, 0                      ; cy = w
@@ -209,14 +214,14 @@ render_cell:
     SHL      R16, R17, R24
     OR       R17, R17, R16                  ; el mismo píxel dos veces: una palabra
 
-    ; 8 lanes = 8 palabras seguidas = 32 bytes: dos transacciones por STORE
+    ; N lanes = N palabras seguidas: con N = 8, 32 bytes y dos transacciones por STORE
     STORE    R17, R12, 0
     STORE    R17, R12, 640
     STORE    R17, R12, 1280
     STORE    R17, R12, 1920
 
-    ADDI     R12, R12, 32                   ; 4 celdas más: 8 palabras
-    ADDI     R11, R11, 4
+    ADD      R12, R12, R30                  ; N/2 celdas más: N palabras
+    ADD      R11, R11, R31
     BLT      R11, R26, render_cell
 
     ADD      R5, R5, R4                     ; la fila de este warp que sigue

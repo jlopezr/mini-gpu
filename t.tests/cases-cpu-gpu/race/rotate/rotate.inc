@@ -227,8 +227,8 @@ rot_n_cell:
     BRA      rot_n_row
 
 ; ---- método 2: la GPU bien puesta, un warp por fila ----
-; La lane l hace las columnas l, l + 8, l + 16...: R16 = 4 * l bytes, R25 = 8 dux,
-; R26 = 8 dvx (lo que avanzan u y v en una vuelta), R15 = 8.
+; La lane l de N hace las columnas l, l + N, l + 2N...: R16 = 4 * l bytes, R25 = N dux,
+; R26 = N dvx (lo que avanzan u y v en una vuelta), R15 = N, R30 = 4 * N.
 rot_k_good:
     GETARG   R1
     GETLWARP R2
@@ -245,7 +245,9 @@ rot_k_good:
     MOVI     R13, 2
     LI       R17, ROT_TEX
     MOVI     R27, 1280
-    MOVI     R15, 8
+    LOAD     R15, R1, 4                     ; N = nlanes: columnas por vuelta (las pone gpu_run)
+    ADD      R30, R15, R15
+    ADD      R30, R30, R30                  ; 4 * N bytes por vuelta
     SHL      R16, R3, R13                   ; 4 * lane
     MUL      R25, R8, R15
     MUL      R26, R9, R15
@@ -276,7 +278,7 @@ rot_g_cell:
     STORE    R24, R18, 640
     ADD      R19, R19, R25
     ADD      R20, R20, R26
-    ADDI     R18, R18, 32
+    ADD      R18, R18, R30
     ADD      R21, R21, R15
     BLT      R21, R11, rot_g_cell
     ADD      R14, R14, R4

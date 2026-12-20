@@ -257,7 +257,7 @@ blur_n_cell:
     BRA      blur_n_row
 
 ; ---- método 2: la GPU bien puesta, un warp por fila ----
-; R16 = 4 * lane; R15 = 8 columnas por vuelta; el resto como en la ingenua.
+; R16 = 4 * lane; R15 = N (lanes) columnas por vuelta, R30 = 4 * N; el resto como en la ingenua.
 blur_k_good:
     GETARG   R1
     GETLWARP R2
@@ -278,7 +278,9 @@ blur_k_good:
     MOVI     R17, 2
     SHL      R16, R3, R17                   ; 4 * lane
     MOVI     R17, 3
-    MOVI     R15, 8                         ; columnas por vuelta
+    LOAD     R15, R1, 4                     ; N = nlanes: columnas por vuelta (las pone gpu_run)
+    ADD      R30, R15, R15
+    ADD      R30, R30, R30                  ; 4 * N bytes por vuelta
     ADDI     R14, R2, 0                     ; y = warp lógico
 blur_g_row:
     BGEU     R14, R10, blur_end
@@ -323,9 +325,9 @@ blur_g_cell:
     MUL      R28, R28, R27
     STORE    R28, R18, 0
     STORE    R28, R18, 640
-    ADDI     R19, R19, 32
-    ADDI     R20, R20, 32
-    ADDI     R18, R18, 32
+    ADD      R19, R19, R30
+    ADD      R20, R20, R30
+    ADD      R18, R18, R30
     ADD      R21, R21, R15
     BLT      R21, R11, blur_g_cell
     ADD      R14, R14, R4

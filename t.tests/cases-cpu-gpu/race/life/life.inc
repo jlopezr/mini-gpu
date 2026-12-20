@@ -252,9 +252,9 @@ naive_cell:
     BRA      naive_row
 
 ; ---- método 2: la GPU bien puesta, un warp por fila ----
-; Las mismas ocho lanes recorren la fila de ocho en ocho columnas: la lane l hace
-; las columnas l, l + 8, l + 16... y R16 es su desplazamiento en bytes (4 * l).
-; 104 filas entre 8 warps son 13 cada uno, y 160 columnas entre 8 lanes, 20.
+; Las N lanes recorren la fila de N en N columnas: la lane l hace
+; las columnas l, l + N, l + 2N... y R16 es su desplazamiento en bytes (4 * l).
+; 104 filas entre 8 warps son 13 cada uno, y 160 columnas entre N lanes.
 life_k_good:
     GETARG   R1
     GETLWARP R2
@@ -271,7 +271,9 @@ life_k_good:
     MOVI     R13, 1280
     MOVI     R17, 2
     SHL      R16, R3, R17                   ; 4 * lane
-    MOVI     R15, 8                         ; columnas por vuelta
+    LOAD     R15, R1, 4                     ; N = nlanes: columnas por vuelta (las pone gpu_run)
+    ADD      R30, R15, R15
+    ADD      R30, R30, R30                  ; 4 * N bytes por vuelta
     ADDI     R14, R2, 0                     ; y = warp lógico
 good_row:
     BGEU     R14, R10, life_end
@@ -311,9 +313,9 @@ good_cell:
     AND      R26, R26, R8
     STORE    R26, R18, 0
     STORE    R26, R18, 640
-    ADDI     R19, R19, 32                   ; ocho columnas más
-    ADDI     R20, R20, 32
-    ADDI     R18, R18, 32
+    ADD      R19, R19, R30                  ; N columnas más
+    ADD      R20, R20, R30
+    ADD      R18, R18, R30
     ADD      R21, R21, R15
     BLT      R21, R11, good_cell
     ADD      R14, R14, R4
