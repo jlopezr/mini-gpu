@@ -174,16 +174,19 @@ module cpu_dmem_adapter #(
 
   // Peticiones aceptadas por el puerto y aun sin respuesta. Mas de las cuatro
   // de la cola del puente pueden estar dentro (el fabric y los slots del
-  // controlador tambien guardan), asi que cuatro bits.
-  reg [3:0] outstanding;
-  reg [3:0] writes_out;
+  // controlador tambien guardan): medido en placa, hasta 17. Con cuatro bits el
+  // contador daba la vuelta a 16 y un LOAD recibia el acuse de una escritura,
+  // cuyo `rdata` es la ultima rafaga leida por cualquier maestro (el video):
+  // cuelgue del racer con billboards. Seis bits.
+  reg [5:0] outstanding;
+  reg [5:0] writes_out;
   reg read_out;
-  reg [3:0] responses_before_read;
-  wire rsp_is_read = rsp_valid && read_out && (responses_before_read == 4'd0);
+  reg [5:0] responses_before_read;
+  wire rsp_is_read = rsp_valid && read_out && (responses_before_read == 6'd0);
 
   // Sucio mientras haya algo en el bufer, una escritura en el puerto sin
   // aceptar o una aceptada sin confirmar.
-  assign wb_dirty = wb_valid || (slot_busy && req_write) || (writes_out != 4'd0);
+  assign wb_dirty = wb_valid || (slot_busy && req_write) || (writes_out != 6'd0);
 
   // Sale de registros. Un acceso nuevo necesita el puerto libre (puede tener
   // que mandar un volcado), y con la CPU parada el vaciado va primero.
@@ -249,10 +252,10 @@ module cpu_dmem_adapter #(
       req_addr <= 32'h0000_0000;
       req_wdata <= 128'd0;
       req_wmask <= 16'd0;
-      outstanding <= 4'd0;
-      writes_out <= 4'd0;
+      outstanding <= 6'd0;
+      writes_out <= 6'd0;
       read_out <= 1'b0;
-      responses_before_read <= 4'd0;
+      responses_before_read <= 6'd0;
       mmio_req <= 1'b0;
       mmio_write <= 1'b0;
       mmio_write_mask <= 4'b0000;
@@ -272,16 +275,16 @@ module cpu_dmem_adapter #(
       if (!slot_busy) req_wdata <= wb_data;
       if (port_accept) slot_busy <= 1'b0;
 
-      outstanding <= outstanding + {3'd0, port_accept} - {3'd0, rsp_valid};
-      writes_out <= writes_out + {3'd0, port_accept && req_write}
-                              - {3'd0, rsp_valid && !rsp_is_read};
+      outstanding <= outstanding + {5'd0, port_accept} - {5'd0, rsp_valid};
+      writes_out <= writes_out + {5'd0, port_accept && req_write}
+                              - {5'd0, rsp_valid && !rsp_is_read};
       if (rsp_valid && read_out && !rsp_is_read)
-        responses_before_read <= responses_before_read - 4'd1;
+        responses_before_read <= responses_before_read - 6'd1;
       if (port_accept && !req_write) begin
         // Solo hay una lectura a la vez: las respuestas que aun faltan por
         // delante son las de ahora menos la que llega en este ciclo.
         read_out <= 1'b1;
-        responses_before_read <= outstanding - {3'd0, rsp_valid};
+        responses_before_read <= outstanding - {5'd0, rsp_valid};
       end
       if (rsp_is_read) begin
         read_out <= 1'b0;
@@ -309,7 +312,7 @@ module cpu_dmem_adapter #(
               // Vaciado 1: el MMIO espera a que todo este en memoria. Si no
               // hay nada en el bufer ni por confirmar, sale ya (el puerto esta
               // libre: `dmem_ready` lo exige); ST_DRAIN costaria un ciclo.
-              if (!wb_valid && writes_out == 4'd0) begin
+              if (!wb_valid && writes_out == 6'd0) begin
                 mmio_req <= 1'b1;
                 mmio_write <= is_write;
                 mmio_write_mask <= dmem_write_enable;
@@ -369,7 +372,7 @@ module cpu_dmem_adapter #(
         // `port_accept` y la respuesta de este ciclo ya estan contadas en
         // `writes_out` el ciclo siguiente, asi que se mira el registro.
         ST_DRAIN:
-          if (!slot_busy && writes_out == 4'd0) begin
+          if (!slot_busy && writes_out == 6'd0) begin
             mmio_req <= 1'b1;
             mmio_write <= |held_wen;
             mmio_write_mask <= held_wen;
