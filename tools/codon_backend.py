@@ -35,6 +35,7 @@ SOURCES = {
     "gpu_trace.codon": "11.gpu-sim-func/gpu_trace.codon",
     "minigpu_isa.codon": "1.isa/asm2/minigpu_isa.codon",
     "tools/__init__.py": "tools/__init__.py",
+    "tools/lane_markers.py": "tools/lane_markers.py",
     "tools/codon_compat.codon": "tools/codon_compat.codon",
     "tools/mmio_device.py": "tools/mmio_device.py",
     "tools/mmio_map.py": "tools/mmio_map.py",
