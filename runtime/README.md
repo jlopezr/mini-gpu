@@ -24,10 +24,11 @@ una carpeta crezca, se divide en subcarpetas (`include/gpu/`…), con los nombre
 | [`mmio.h`](include/mmio.h) | Pone los nombres cortos (`VIDEO_SWAP`…) sobre `mmio_map.h` |
 | [`gpu.h`](include/gpu.h) | `KERNEL`, `GPU_RUN`, `NOALIAS`, las variables `__gpu_*` |
 | [`stdint.h`](include/stdint.h), [`stdbool.h`](include/stdbool.h) | Tipos de anchura fija y `bool` para `mini-lcc`. La librería de lcc no los trae, y sin ellos `cc -E` cogería los del sistema, que lcc no entiende. Aquí `bool` es un `int`, porque C89 no tiene `_Bool` |
-| [`string.h`](include/string.h) | La biblioteca C mínima: memoria (`memset`, `memcpy`, `memcmp`) y cadenas (`strlen`, `strcmp`, `strncmp`, `strncpy`, `strrchr`, `strstr`). Se añade lo que algún programa vaya necesitando. La implementación es [`string.c`](src/string.c) |
-| [`stdlib.h`](include/stdlib.h) | Utilidades (`atoi`, `abs`, `exit`) y heap freestanding (`mini_heap_init`, `malloc`, `free`, `calloc`, `realloc`). `exit` conserva su estado y ejecuta `HALT`. |
+| [`string.h`](include/string.h) | La biblioteca C mínima: memoria (`memset`, `memcpy`, `memcmp`) y cadenas (`strlen`, `strcmp`, `strncmp`, `strcpy`, `strncpy`, `strcat`, `strrchr`, `strstr`). `memset` rellena por palabras (cabeza y cola por bytes, 16 bytes por vuelta en el centro): el arranque de Stunts pasó de 3,3 M a 0,32 M de instrucciones. Se añade lo que algún programa vaya necesitando. La implementación es [`string.c`](src/string.c) |
+| [`stdlib.h`](include/stdlib.h) | Utilidades (`atoi`, `abs`, `exit`, `atexit`) y heap freestanding (`mini_heap_init`, `malloc`, `free`, `calloc`, `realloc`). `exit` conserva su estado y ejecuta `HALT`. |
 | [`ctype.h`](include/ctype.h) y [`strings.h`](include/strings.h) | Utilidades ASCII (`toupper`, `tolower`, `isspace`, `isprint`, `isalpha`, `isdigit`) y extensiones POSIX (`bzero`, `strcasecmp`, `strncasecmp`). |
-| [`stdio.h`](include/stdio.h), [`console.h`](include/console.h) | Formatter mínimo (`printf`, `snprintf`) con salida serie por defecto; consola HDMI y espejo serie+consola como destinos explícitos. |
+| [`stdio.h`](include/stdio.h), [`console.h`](include/console.h) | Formatter mínimo (`printf`, `snprintf`, `fputs`) con salida serie por defecto; consola HDMI y espejo serie+consola como destinos explícitos. |
+| [`math.h`](include/math.h) | La libm de `double` y de `float`: `fabs`, `floor`, `ceil`, `trunc`, `round`, `fmod`, `frexp`, `ldexp`, `modf`, `sqrt`, `hypot`, `pow`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2` y sus versiones `f`, más `INFINITY`, `NAN` y `HUGE_VAL`. Faltan `sinh`, `cosh`, `tanh`, `cbrt` y `errno`. El `double` es softfloat, así que `sin` o `exp` (series de potencias) son lentas; no está medido. `fmod` es exacto (resta `y·2^k`, sin dividir `x` entre `y`). |
 | [`audio.h`](include/audio.h) | Ring PCM S16 estéreo a 48 kHz. El productor C publica `write_index` al DMA AUDIO y consulta su `read_index` por MMIO. |
 
 ## `src/`
@@ -42,6 +43,7 @@ una carpeta crezca, se divide en subcarpetas (`include/gpu/`…), con los nombre
 | [`string.c`](src/string.c) | Memoria y cadenas de `string.h`. Código de CPU | `string.h` |
 | [`stdlib.c`](src/stdlib.c) | Utilidades y heap con lista libre coalescente, inicializado sobre una arena del programa | `stdlib.h`, `string.h` |
 | [`stdio.c`](src/stdio.c) | Formatter y sinks de texto serie, consola HDMI o buffer | `stdio.h`, `console.h`, `mmio.h` |
+| [`math.c`](src/math.c) | La libm de `math.h`. Se pasa a `mini-cc` como una fuente más; `mini-opt` (con `--whole-program`) deja solo lo que se usa, así que enlazarlo entero cuesta poco (en Doom, `fabs` suma 56 bytes). Test: [`math_test`](../t.tests/cases-cpu/libc/math_test/README.md) | `math.h`, softfloat |
 | [`audio.c`](src/audio.c) | Configuración MMIO y productor C del ring PCM para el DMA AUDIO | `audio.h`, `mmio.h` |
 | [`sd.c`](src/sd.c) | microSD por SPI, por sectores (45) | `sd.h`, `mmio.h` |
 | [`vfs.c`](src/vfs.c), [`vfs_sd.c`](src/vfs_sd.c), [`vfs_pc.c`](src/vfs_pc.c), [`vfs_dcache.inc`](src/vfs_dcache.inc) | `fopen` sobre la microSD (`/sd`) y una carpeta del PC (`/pc`, con `dirent.h`), con `-D MINI_STDIO_FS` | `minifs.h`, `sd.c`, `fatfs/` |

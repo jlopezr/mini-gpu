@@ -91,7 +91,8 @@ Se ejecutó la suite completa con simulación funcional:
 23551 generated instructions
 ```
 
-Los dos `xfail` son los inicializadores designados C99 (`97` y `98`). También se
+Los dos `xfail` eran los inicializadores designados C99 (`97` y `98`), que desde entonces
+se admiten: la suite está hoy en 185/185 sin `xfail`. También se
 ejecutaron las 56 pruebas de `t.tests/unit/compiler/test_mini_opt.py`: todas correctas. Pytest
 no estaba instalado en el entorno; la suite se ejecutó directamente con
 `unittest`.

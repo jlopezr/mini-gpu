@@ -837,6 +837,11 @@ Los operandos simbólicos (etiquetas, constantes `.equ` y sus expresiones)
 se relajan: emiten `MOVI` entre −32768 y 32767, `ORI Rd, R0, v` entre
 32768 y 65535, y dos palabras en los demás casos.
 
+`JAL` a una etiqueta tampoco es siempre una palabra: su desplazamiento de
+16 bits con signo, en palabras, alcanza ±128 KiB. Si el destino queda más lejos,
+el ensamblador lo alarga a `LI R15, etiqueta` + `JALR Rd, R15, 0` (`R14` si el
+enlace es `R15`). Ver [ensamblador.md](ensamblador.md#sintaxis).
+
 `LA` siempre emite dos palabras, sin relajación, y admite expresiones de
 direcciones como `tabla+8`. `RET` usa el registro de enlace R31 por convención
 de software; el hardware ejecuta un `JR` ordinario.

@@ -1089,6 +1089,14 @@ define una macro en todas las unidades.
 - **`--data ETIQUETA=FICHERO`** (repetible): pega un binario tras el código con `.incbin`. El C lo declara con
   `extern unsigned etiqueta[]` y puede obtener su tamaño con `etiqueta_end - etiqueta` (donde `etiqueta_end`
   es también `extern unsigned[]`). `mini-cc` no ejecuta generadores: los datos los prepara quien llama.
+- **`--stack BYTES`**: tamaño de la pila de la CPU (por defecto 8 KiB; Stunts usa 32 KiB). El C que reserva mucho en
+  `main` pisa el código con la pila por defecto sin avisar.
+- **Unidades con el mismo nombre.** Cada `.c` deja `<nombre>.s` en el directorio de salida. Si dos se llaman igual
+  (`frame/frame_terrain.c` y `supersight/frame_terrain.c`, o el `math.c` del juego y el del runtime) las repetidas
+  llevan delante las carpetas necesarias (`frame_frame_terrain.s`); las demás conservan su nombre. Solo es un error
+  pasar la misma ruta dos veces. Lo cubre `t.tests/unit/build/test_mini_cc_names.py`.
+- **`JAL` lejano.** Una llamada a más de ±128 KiB se alarga sola a `LI`+`JALR` en el ensamblador, así que un programa
+  grande no necesita `--far-calls`; esa opción solo queda para el modo relocatable (`--vobj`). Véase `1.isa/ensamblador.md`.
 - **`--output-dir DIR`**: dónde dejar los intermedios (`.s`, `.opt.s`, `.asm`, `.bin`, `.hex`). Por defecto, `_build/c/`
   en la raíz del repo, que git ignora. **`-I DIR`** (repetible): cabeceras propias, además de `runtime/include`.
 - La lógica es `tools/mini_cc.py` (`build()`, `wrapper_path()`), que usan los tests de la 32 y los `compare*.py`.

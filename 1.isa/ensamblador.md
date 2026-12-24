@@ -130,6 +130,8 @@ STORE Rs, Ra, offset
 
 Si el operando es una etiqueta o un `.equ`, su valor no se conoce al contar tamaños, y a la vez la dirección de la etiqueta depende de ellos. El ensamblador lo resuelve **relajando**: asume que todos esos `LI` caben en una palabra, coloca el programa, alarga a dos los que no caben y repite hasta que ninguno cambia. Termina porque alargar un `LI` solo mueve las direcciones hacia arriba. Un programa de menos de 64 KiB queda con todos sus `LI` de etiqueta en una palabra; uno mayor paga las dos solo en las etiquetas que pasan de 65535 (el `.bss`, por ejemplo). `LA` no se relaja.
 
+**`JAL` lejano.** `JAL Rd, etiqueta` es una palabra con un desplazamiento de 16 bits con signo en palabras, que alcanza ±128 KiB desde la propia instrucción. Cuando el destino queda más lejos, el ensamblador **alarga** esa llamada a `LI Rt, etiqueta` + `JALR Rd, Rt, 0` (8 bytes si la etiqueta cabe en una palabra de `LI`, 12 si no). `Rt` es `R15`, o `R14` si el enlace `Rd` es `R15`; los dos son temporales que una llamada puede destruir según el ABI. Entra en el mismo punto fijo que la relajación de `LI`: se parte de todas las llamadas cortas, se colocan, se alargan las que no alcanzan y se repite hasta que ninguna cambia. Termina porque alargar solo aleja los destinos. Solo se alargan `JAL` a etiquetas; al escribir un objeto para el linker (`--vobj`) no se alarga nada (las direcciones finales no se conocen) y un `JAL` fuera de rango sigue siendo un error de rango. `mini-cc --far-calls` fuerza la forma larga en todas las llamadas y solo hace falta en ese modo reubicable. Está en `asm1` y `asm2`, y lo cubren los tests `CallRelaxationTest`.
+
 Admite aritmética sencilla de símbolos, por ejemplo:
 
 ```asm
