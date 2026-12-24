@@ -53,5 +53,16 @@ int main(void) {
     if (!near(exp(1.0), 2.718281828459045, 1e-14)) errors |= 524288;
     if (!near(log(10.0), 2.302585092994046, 1e-15)) errors |= 1048576;
     if (floor(-1.5) != -2.0 || ceil(-1.5) != -1.0 || trunc(-1.5) != -1.0) errors |= 2097152;
-    return errors;
+    /* fabs es una funcion: evalua el argumento una vez y limpia el bit de signo (-0.0 pasa a +0.0). */
+    {
+        int calls = 0;
+        r = fabs(-2.5);
+        if (r != 2.5) errors |= 4194304;
+        r = fabs(-zero);                                                    /* -0.0 */
+        if (high(r) != 0 || low(r) != 0) errors |= 8388608;
+        r = fabs(-(1.0 / zero));                                          /* -infinito pasa a +infinito */
+        if (r != 1.0 / zero || r < 0.0) errors |= 16777216;
+        r = fabs(calls++ ? 1.0 : -3.0);
+        if (calls != 1 || r != 3.0) errors |= 33554432;
+    }    return errors;
 }

@@ -4,14 +4,12 @@
  * corriente y no pretenden el redondeo exacto de una libm de verdad: el error es de unos pocos ulp.
  * Para usarlas hay que pasar `runtime/src/math.c` a mini-cc.
  *
- * `fabs` sigue siendo una macro: el core de Doom la usa sin enlazar math.c, y asi su unica operacion en coma
- * flotante no arrastra la libm. La macro evalua dos veces el argumento; `math.c` tambien define la funcion
- * (por si hace falta su direccion, `(fabs)(x)`).
  */
+
 #ifndef MINI_MATH_H
 #define MINI_MATH_H
 
-#define fabs(value) ((value) < 0 ? -(value) : (value))
+double fabs(double x);
 
 extern const double __mini_inf;     /* +infinito */
 extern const double __mini_nan;     /* un NaN silencioso */
