@@ -472,15 +472,22 @@ contiene; el `.asm` anotado muestra el coste de sus líneas concretas.
 Si Codon está instalado, `sim-sys` ejecuta el sistema en un motor nativo compilado
 con Codon a partir de los mismos núcleos Python (`minicpu_core.py`,
 `minigpu_core.py`, `cpu_gpu_core.py`), sin traducirlos. Es `--backend auto`, el
-valor por defecto; sin Codon (en Windows, siempre) usa Python, y si Codon falla al
+valor por defecto; sin Codon usa Python, y si Codon falla al
 compilar, avisa y sigue con Python. `--backend python|codon` fuerza uno y
 `MINIGPU_SIM_BACKEND` cambia el valor por defecto. Conserva los periféricos Python
 y las opciones de ventana, entrada, serie y volcados; traza y perfil usan siempre
 el motor Python.
 
-Se necesita Codon (`MINIGPU_CODON`, PATH o `_build/codon-sdk/bin/codon`) y la
+Se necesita Codon (`MINIGPU_CODON`, PATH, `_build/codon-sdk/bin/codon` o `~/.codon/bin`) y la
 libpython de CPython (`CODON_PYTHON` permite indicar la ruta). La compilación
 queda en `_build/codon-engine/` y se rehace al cambiar cualquier fuente del motor.
+
+**En Windows** Codon enlaza con `clang` y `lld`, que no trae. Basta con instalarlos en el
+entorno conda `tools` (`conda install -n tools -c conda-forge clang lld`) y que `clang` esté en el
+PATH, o que `MINIGPU_CLANG_DIR` apunte a su carpeta (`<conda>\envs\tools\Library\bin`); con
+`CONDA_PREFIX` activado se encuentra solo. Esa carpeta solo se añade al PATH al *compilar*: su
+`libomp.dll` impide arrancar el motor si está en el PATH al ejecutarlo. En 20 M de instrucciones de
+Stunts: 29,5 s con Python y 4,5 s con Codon (6,5 veces), con el mismo PC y registros.
 Para MiniGL, `make -C 39.mini-gl sim-boxes` ya lo usa.
 Regresión diferencial: `RUN_CODON=1 tools/test --prototype 32 --quick`.
 Cómo está montado: [codon/README.md](codon/README.md). Qué no admite Codon y qué

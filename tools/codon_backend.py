@@ -47,11 +47,26 @@ SOURCES = {
 
 
 def compiler() -> str:
-    path = (os.environ.get("MINIGPU_CODON") or shutil.which("codon")
-            or str(ROOT / "_build/codon-sdk/bin/codon"))
-    if not Path(path).is_file():
-        raise ValueError("no se encontró Codon; usa MINIGPU_CODON=/ruta/a/codon")
-    return str(Path(path).resolve())
+    # `which` resuelve la extension en Windows (codon.exe); el ultimo es donde lo deja su instalador.
+    for candidate in (os.environ.get("MINIGPU_CODON"), "codon",
+                      str(ROOT / "_build/codon-sdk/bin/codon"),
+                      str(Path.home() / ".codon/bin/codon")):
+        found = candidate and shutil.which(candidate)
+        if found:
+            return str(Path(found).resolve())
+    raise ValueError("no se encontró Codon; usa MINIGPU_CODON=/ruta/a/codon")
+
+
+def linker_path() -> str:
+    """El PATH con el que se llama a Codon. En Windows enlaza con `clang`, que no trae: si no está en el
+    PATH, `MINIGPU_CLANG_DIR` es la carpeta que lo tiene (p. ej. `<conda>/envs/tools/Library/bin`)."""
+    path = os.environ.get("PATH", "")
+    if sys.platform != "win32" or shutil.which("clang", path=path):
+        return path
+    extra = os.environ.get("MINIGPU_CLANG_DIR")
+    if not extra and os.environ.get("CONDA_PREFIX"):
+        extra = str(Path(os.environ["CONDA_PREFIX"]) / "Library" / "bin")
+    return os.pathsep.join((extra, path)) if extra else path
 
 
 def library() -> str:
@@ -65,10 +80,12 @@ def library() -> str:
         return configured
     script = ("import sys, sysconfig; from pathlib import Path; "
               "c = [Path(sys.base_prefix) / 'Python', "
+              "Path(sys.base_prefix) / f'python{sys.version_info.major}{sys.version_info.minor}.dll', "
               "Path(sysconfig.get_config_var('LIBDIR') or '') / str(sysconfig.get_config_var('LDLIBRARY'))]; "
               "print(next((str(p) for p in c if p.is_file()), ''))")
     if sys.implementation.name == "cpython":
         candidates = [Path(sys.base_prefix) / "Python",
+                      Path(sys.base_prefix) / f"python{sys.version_info.major}{sys.version_info.minor}.dll",
                       Path(sysconfig.get_config_var("LIBDIR") or "")
                       / str(sysconfig.get_config_var("LDLIBRARY"))]
         path = next((str(p) for p in candidates if p.is_file()), "")
@@ -82,13 +99,13 @@ def library() -> str:
 def available() -> bool:
     """Si `--backend auto` puede usar Codon: hay compilador y libpython de CPython.
 
-    En Windows no: Codon no se publica para él.
+    En Windows, ademas, `clang` con el que Codon enlaza (en el PATH o en `MINIGPU_CLANG_DIR`).
     """
-    if sys.platform == "win32":
-        return False
     try:
         compiler()
         library()
+        if sys.platform == "win32" and not shutil.which("clang", path=linker_path()):
+            return False
     except (OSError, ValueError, subprocess.CalledProcessError):
         return False
     return True
@@ -104,13 +121,15 @@ def prepare() -> tuple[Path, dict]:
         digest.update(target.encode())
         digest.update((ROOT / source).read_bytes())
     output = ROOT / "_build/codon-engine" / digest.hexdigest()[:20]
-    binary = output / "sim-sys-codon"
+    binary = output / ("sim-sys-codon.exe" if sys.platform == "win32" else "sim-sys-codon")
     # Dentro del motor, sys.executable es el propio binario: las ventanas
     # necesitan un Python de verdad (MINIGPU_CODON_GUI_PYTHON, ver host.py).
     env = dict(os.environ, CODON_PYTHON=lib,
                MINIGPU_CODON_GUI_PYTHON=(os.environ.get("MINIGPU_CODON_GUI_PYTHON")
                                          or gui_python()),
-               PYTHONPATH=os.pathsep.join((str(HOST), str(ROOT))))
+               # Detras van los paquetes (pyserial...) del Python que lanza el motor: el CPython
+               # embebido no ve el .venv por si solo.
+               PYTHONPATH=os.pathsep.join((str(HOST), str(ROOT), sysconfig.get_paths()["purelib"])))
     if not binary.exists():
         src = output / "src"
         shutil.rmtree(src, ignore_errors=True)
@@ -118,8 +137,10 @@ def prepare() -> tuple[Path, dict]:
             (src / target).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / source, src / target)
         print("Codon: compilando motor CPU+GPU (queda en caché)", file=sys.stderr, flush=True)
+        # Solo la compilacion lleva el PATH con clang: el motor, al correr, no puede ver su libomp.dll
+        # (la de LLVM sustituye a la de Codon y no arranca).
         proc = subprocess.run([codon, "build", "-release", "-o", str(binary), str(src / "engine.codon")],
-                              env=env, capture_output=True, text=True)
+                              env=dict(env, PATH=linker_path()), capture_output=True, text=True)
         if proc.returncode:
             raise RuntimeError("falló la compilación:\n" + proc.stdout + proc.stderr)
     return binary, env

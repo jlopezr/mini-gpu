@@ -59,7 +59,7 @@ Si Codon está instalado, `sim-sys` ejecuta CPU y GPU SIMT en un motor nativo
 compilado con Codon a partir de `cpu_gpu_core.py` y de los núcleos de 2 y 11,
 **los mismos ficheros** que usa Python: el modelo está en `cpu_gpu_core.py` y
 `cpu_gpu_sim.py` añade la línea de órdenes. Es `--backend auto`, el valor por
-defecto; sin Codon (en Windows, siempre) usa Python. Vídeo, entrada, serie y
+defecto; sin Codon usa Python (en Windows, ver `tools/README.md`). Vídeo, entrada, serie y
 ventana son los periféricos Python. La traza usa el motor Python; el perfil de
 CPU y GPU (`--profile`, llamadas, totales, ocupación y `--profile-annotate`) se
 recogen nativamente en Codon.
