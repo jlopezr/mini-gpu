@@ -1,0 +1,4 @@
+{
+  "alias": "exceptions",
+  "description": "La 45 con excepciones precisas, interrupciones, timer, NMI y depuracion por hardware (1.isa/excepciones-interrupciones.md)"
+}
