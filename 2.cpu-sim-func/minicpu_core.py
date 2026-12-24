@@ -37,14 +37,47 @@ ERROR_EXPLICIT_TRAP = 0x03
 ERROR_DIVISION_BY_ZERO = 0x04
 ERROR_INVALID_ENCODING = 0x05
 ERROR_ROP = 0x07
+ERROR_BREAK = 0x08
+
+# Registros de sistema (isa.md, familia 0x3E; 48.fpga-cpu-exceptions/cpu_csr.v).
+CSR_STATUS = 0
+CSR_EPC = 1
+CSR_CAUSE = 2
+CSR_TVEC = 3
+CSR_BADADDR = 4
+CSR_IRQ_MASK = 5
+CSR_SCRATCH = 6
+CSR_COUNT = 7
+CAUSE_IRQ = 0x80000000
 
 
 # Los conjuntos de opcodes van como tuplas o constantes del módulo y no como
 # `{...}` en la condición: Python convierte ese literal en una constante, pero
 # Codon lo construye en cada llamada (tools/codon/LIMITACIONES.md, l22).
+def valid_system_encoding(instr: int) -> bool:
+    """Campos reservados de la familia 0x3E, segun su tipo en [15:12].
+
+    Es la misma tabla que `id_encoding_valid` de cpu.v: TRAP (tipo 0) exige
+    todo a cero, BREAK y ERET (1, 2) solo llevan el tipo, CSRR no tiene Ra,
+    CSRW no tiene Rd y CSRRW usa los dos. Un tipo mayor que 5 esta reservado.
+    """
+    kind = (instr >> 12) & 0xF
+    if kind == 0:
+        return (instr & 0x03FFFFFF) == 0
+    if kind == 1 or kind == 2:
+        return (instr & 0x03FF0FFF) == 0
+    if kind == 3:
+        return ((instr >> 16) & 0x1F) == 0
+    if kind == 4:
+        return ((instr >> 21) & 0x1F) == 0
+    return kind == 5
+
+
 def valid_encoding(instr: int, opcode: int) -> bool:
     """Comprueba los campos reservados de instrucciones conocidas."""
-    if opcode in (0x00, 0x32, 0x3E, 0x3F):  # NOP, BAR, TRAP, HALT
+    if opcode == 0x3E:  # familia de sistema: TRAP, BREAK, ERET, CSRR/W/RW
+        return valid_system_encoding(instr)
+    if opcode in (0x00, 0x32, 0x3F):  # NOP, BAR, HALT
         return (instr & 0x03FFFFFF) == 0
     if opcode in (0x07, 0x08, 0x09):  # SHL/SHR/SAR
         # El bit 10 es significativo: dice que la cantidad es inmediata
@@ -132,6 +165,22 @@ class CPU:
     sd: SDCardDevice | None
     sysid: SysIdDevice
     rop: Rop
+    # Registros de sistema. IE/PIE/EE/IN_EXC son los cuatro bits de STATUS y
+    # van como enteros 0/1. `fault_address` es la direccion del acceso que
+    # acaba de fallar; solo cuenta si el fallo es un acceso a memoria.
+    csr_ie: int
+    csr_pie: int
+    csr_ee: int
+    csr_in_exc: int
+    csr_epc: int
+    csr_cause: int
+    csr_tvec: int
+    csr_badaddr: int
+    csr_irq_mask: int
+    csr_scratch: int
+    fault_address: int
+    # Linea de interrupcion hacia la CPU (la pone quien modele un controlador).
+    irq: bool
 
     def __init__(self, memory_size: int = 32 * 1024 * 1024,
                  video: VideoDevice | None = None,
@@ -172,6 +221,75 @@ class CPU:
                                      input=input_device is not None,
                                      sd=sd is not None))
         self.rop = Rop()
+        self.reset_csrs()
+        self.irq = False
+
+    def reset_csrs(self) -> None:
+        """Estado de reset de los registros de sistema: EE=0, todo a cero.
+
+        Con EE=0 un fallo para la CPU con su error, como en el 45; el software
+        activa las excepciones escribiendo STATUS.
+        """
+        self.csr_ie = 0
+        self.csr_pie = 0
+        self.csr_ee = 0
+        self.csr_in_exc = 0
+        self.csr_epc = 0
+        self.csr_cause = 0
+        self.csr_tvec = 0
+        self.csr_badaddr = 0
+        self.csr_irq_mask = 0
+        self.csr_scratch = 0
+        self.fault_address = 0
+
+    def csr_read(self, number: int) -> int:
+        """Valor del registro de sistema `number` (0 si no existe)."""
+        if number == CSR_STATUS:
+            return (self.csr_ie | (self.csr_pie << 1) | (self.csr_ee << 2)
+                    | (self.csr_in_exc << 3))
+        if number == CSR_EPC:
+            return self.csr_epc
+        if number == CSR_CAUSE:
+            return self.csr_cause
+        if number == CSR_TVEC:
+            return self.csr_tvec
+        if number == CSR_BADADDR:
+            return self.csr_badaddr
+        if number == CSR_IRQ_MASK:
+            return self.csr_irq_mask
+        if number == CSR_SCRATCH:
+            return self.csr_scratch
+        return 0
+
+    def csr_write(self, number: int, value: int) -> None:
+        """Escribe un registro de sistema, con las mascaras de cpu_csr.v."""
+        value = u32(value)
+        if number == CSR_STATUS:
+            self.csr_ie = value & 1
+            self.csr_pie = (value >> 1) & 1
+            self.csr_ee = (value >> 2) & 1
+            self.csr_in_exc = (value >> 3) & 1
+        elif number == CSR_EPC:
+            self.csr_epc = value & 0xFFFFFFFC
+        elif number == CSR_CAUSE:
+            self.csr_cause = value
+        elif number == CSR_TVEC:
+            self.csr_tvec = value & 0xFFFFFFFC
+        elif number == CSR_BADADDR:
+            self.csr_badaddr = value
+        elif number == CSR_IRQ_MASK:
+            self.csr_irq_mask = value
+        elif number == CSR_SCRATCH:
+            self.csr_scratch = value
+
+    def take_exception(self, cause: int, epc: int) -> None:
+        """Entra al manejador: guarda EPC y CAUSE, cierra IE y salta a TVEC."""
+        self.csr_epc = u32(epc) & 0xFFFFFFFC
+        self.csr_cause = cause
+        self.csr_pie = self.csr_ie
+        self.csr_ie = 0
+        self.csr_in_exc = 1
+        self.pc = self.csr_tvec
 
     def _device(self, address: int) -> MmioDevice | None:
         """Que dispositivo MMIO, si alguno, responde a esta direccion.
@@ -203,6 +321,7 @@ class CPU:
         self.error_pc = 0
         self.instructions_executed = 0
         self.rop.reset()
+        self.reset_csrs()
 
     def set_register(self, index: int, value: int) -> None:
         """Escribe un registro. R0 está cableado a cero y descarta la escritura.
@@ -286,6 +405,19 @@ class CPU:
         return self.read_u32(self.pc)
 
     def stop_with_error(self, code: int, pc: int) -> None:
+        """Un fallo de la instruccion en `pc`: manejador si lo hay, parada si no.
+
+        Con EE=1, fuera de un manejador y salvo el error de la ROP (que es
+        asincrono y nunca se vectoriza), la excepcion es precisa: EPC apunta
+        a la instruccion que fallo, que no llego a escribir nada. En cualquier
+        otro caso la CPU para con su error, como antes de las excepciones.
+        """
+        if (self.csr_ee == 1 and self.csr_in_exc == 0
+                and code != ERROR_ROP):
+            if code == ERROR_MEMORY_ACCESS:
+                self.csr_badaddr = u32(self.fault_address)
+            self.take_exception(code, pc)
+            return
         self.halted = True
         self.error = True
         self.error_code = code
@@ -310,6 +442,7 @@ class CPU:
         try:
             instr = self.fetch()
         except RuntimeError:
+            self.fault_address = self.pc
             self.stop_with_error(ERROR_MEMORY_ACCESS, self.pc)
             return
         opcode = (instr >> 26) & 0x3F
@@ -521,6 +654,7 @@ class CPU:
             try:
                 self.set_register(rd, self.read_u32(address))
             except RuntimeError:
+                self.fault_address = address
                 self.stop_with_error(ERROR_MEMORY_ACCESS, instr_pc)
                 return
 
@@ -534,6 +668,7 @@ class CPU:
             try:
                 self.write_u32(address, self.regs[source])
             except RuntimeError:
+                self.fault_address = address
                 self.stop_with_error(ERROR_MEMORY_ACCESS, instr_pc)
                 return
 
@@ -548,6 +683,7 @@ class CPU:
             try:
                 raw = self.read_sub(address, size)
             except RuntimeError:
+                self.fault_address = address
                 self.stop_with_error(ERROR_MEMORY_ACCESS, instr_pc)
                 return
             self.set_register(rd, u32(sign_extend(raw, 8 * size)) if is_signed else raw)
@@ -563,6 +699,7 @@ class CPU:
             try:
                 self.write_sub(address, size, self.regs[source])
             except RuntimeError:
+                self.fault_address = address
                 self.stop_with_error(ERROR_MEMORY_ACCESS, instr_pc)
                 return
 
@@ -698,9 +835,33 @@ class CPU:
         elif opcode == 0x3F:  # HALT
             self.halted = True
 
-        elif opcode == 0x3E:  # TRAP
-            self.stop_with_error(ERROR_EXPLICIT_TRAP, instr_pc)
-            return
+        elif opcode == 0x3E:  # familia de sistema: TRAP, BREAK, ERET, CSRR/W/RW
+            kind = (instr >> 12) & 0xF
+            if kind == 0:
+                self.stop_with_error(ERROR_EXPLICIT_TRAP, instr_pc)
+                return
+            if kind == 1:
+                self.stop_with_error(ERROR_BREAK, instr_pc)
+                return
+            if kind == 2:  # ERET: vuelve al EPC y restaura IE desde PIE
+                self.pc = self.csr_epc
+                self.csr_ie = self.csr_pie
+                self.csr_in_exc = 0
+            else:
+                rd = (instr >> 21) & 0x1F
+                ra = (instr >> 16) & 0x1F
+                number = instr & 0xFFF
+                if number >= CSR_COUNT:
+                    self.stop_with_error(ERROR_INVALID_ENCODING, instr_pc)
+                    return
+                old = self.csr_read(number)
+                if kind == 3:  # CSRR Rd, csr
+                    self.set_register(rd, old)
+                elif kind == 4:  # CSRW csr, Ra: el campo X no se usa
+                    self.csr_write(number, self.regs[ra])
+                else:  # CSRRW Rd, csr, Ra: lee el valor viejo y escribe el nuevo
+                    self.csr_write(number, self.regs[ra])
+                    self.set_register(rd, old)
 
         else:
             self.stop_with_error(ERROR_INVALID_OPCODE, instr_pc)
@@ -712,6 +873,27 @@ class CPU:
             self.serial.tick()
         if self.input is not None:
             self.input.tick()
+        self.accept_interrupt(instr, opcode)
+
+    def accept_interrupt(self, instr: int, opcode: int) -> None:
+        """Toma la interrupcion pendiente en la frontera entre instrucciones.
+
+        Misma regla que `ctl_irq` de cpu.v: IE, linea activa, IRQ_MASK[0] y no
+        estar ya en un manejador. No se toma tras ERET, CSRW/CSRRW ni HALT:
+        la instruccion siguiente se ejecuta antes, para que quien escribe IE
+        no sea interrumpido a medio cambiar el estado. EPC es la instruccion
+        que aun no se ha ejecutado, y CAUSE el bit 31 de las interrupciones.
+        """
+        if self.halted:
+            return
+        if (self.csr_ie == 0 or not self.irq or (self.csr_irq_mask & 1) == 0
+                or self.csr_in_exc == 1):
+            return
+        if opcode == 0x3E:
+            kind = (instr >> 12) & 0xF
+            if kind == 2 or kind == 4 or kind == 5:
+                return
+        self.take_exception(CAUSE_IRQ, self.pc)
 
     def run(self, max_instructions: int = 100_000_000) -> None:
         """Ejecuta hasta HALT respetando un límite de seguridad.

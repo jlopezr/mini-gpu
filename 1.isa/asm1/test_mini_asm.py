@@ -1108,5 +1108,33 @@ class GetIdFamilyTest(unittest.TestCase):
         self.assertEqual(first_pass(fuente)[1]["fin"], 8)
 
 
+class FamiliaSistemaTest(unittest.TestCase):
+    """La familia 0x3E (excepciones-interrupciones.md, Apendice A): BREAK, ERET y
+    las instrucciones CSR. Las palabras son las del banco de RTL
+    (48.fpga-cpu-exceptions/cpu_exception_tb.v) y las que da asm2."""
+
+    def test_encodings(self):
+        self.assertEqual(assemble("""
+            TRAP
+            BREAK
+            ERET
+            CSRW TVEC, R1
+            CSRR R8, CAUSE
+            CSRRW R3, SCRATCH, R4
+            CSRR R14, BADADDR
+        """), [0xF8000000, 0xF8001000, 0xF8002000, 0xF8014003,
+               0xF9003002, 0xF8645006, 0xF9C03004])
+
+    def test_nombre_y_numero_coinciden(self):
+        self.assertEqual(assemble("CSRR R5, 1"), assemble("CSRR R5, EPC"))
+        self.assertEqual(assemble("CSRR R5, epc"), assemble("CSRR R5, EPC"))
+        self.assertEqual(assemble("CSRW 0x123, R1"), [0xF8014123])
+
+    def test_errores(self):
+        for linea in ("CSRR R1", "CSRR R1, EPC, R2", "CSRW R1, EPC", "CSRRW R1, EPC",
+                      "CSRR R1, 0x1000", "ERET R1", "BREAK 1"):
+            with self.assertRaises(AsmError, msg=linea):
+                assemble(linea)
+
 if __name__ == "__main__":
     unittest.main()

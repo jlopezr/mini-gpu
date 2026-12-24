@@ -225,6 +225,42 @@ def getid(name: str, type_id: int, description: str) -> Instruction:
     )
 
 
+# La familia 0x3E: TRAP, BREAK, ERET y las instrucciones CSR. X y Y son Rd y Ra
+# donde la instruccion los usa; [15:12] es el tipo y [11:0] el numero de CSR.
+SYS_TYPE = Field("type", 12, 4)
+SYS_CSR = Field("csr", 0, 12)
+SYS_FMT = Format("SYS", (OPCODE, I_X, I_Y, SYS_TYPE, SYS_CSR))
+SYS_ALL_MASK = I_X.mask | I_Y.mask | SYS_TYPE.mask | SYS_CSR.mask
+
+# Los CSR con nombre (excepciones-interrupciones.md §3). El desensamblador los
+# escribe asi y el ensamblador los acepta; el numero tambien vale.
+CSR_NAMES = {
+    "STATUS": 0x000,
+    "EPC": 0x001,
+    "CAUSE": 0x002,
+    "TVEC": 0x003,
+    "BADADDR": 0x004,
+    "IRQ_MASK": 0x005,
+    "SCRATCH": 0x006,
+}
+CSR_BY_NUMBER = {number: name for name, number in CSR_NAMES.items()}
+
+
+def sys0(name: str, type_id: int, description: str) -> Instruction:
+    """BREAK y ERET: sin operandos, con el tipo fijo y el resto a cero."""
+    return Instruction(
+        name,
+        0x3E,
+        SYS_FMT,
+        (),
+        name,
+        description,
+        fixed_mask=SYS_ALL_MASK,
+        fixed_value=SYS_TYPE.encode(type_id),
+        category="System",
+    )
+
+
 # ROP (0x37, isa.md §7.5): X y Y son Ra y Rb (o Rd en ROPSTATUS), [15:12] es
 # la suboperacion y el resto depende de ella.
 ROP_SUB = Field("sub", 12, 4)
@@ -483,7 +519,26 @@ INSTRUCTIONS: tuple[Instruction, ...] = (
     ropw("ROPSTATUS", 3, 0, (reg("Rd", I_X),), "ROPSTATUS Rd", "Rd = ROP status"),
     ropw("ROPSTATUS.CLEAR", 3, 1, (reg("Rd", I_X),), "ROPSTATUS.CLEAR Rd",
          "Rd = ROP status, then clear the sticky error"),
-    Instruction("TRAP", 0x3E, R, (), "TRAP", "Trap", category="System"),
+    # La familia 0x3E (isa.md, capability `exceptions`): el tipo va en [15:12] y
+    # el numero de CSR en [11:0]. TRAP es el tipo 0 con todo a cero, que es lo
+    # que siempre fue; la CPU exige esos ceros (ERROR_INVALID_ENCODING si no).
+    Instruction("TRAP", 0x3E, SYS_FMT, (), "TRAP", "Trap",
+                fixed_mask=SYS_ALL_MASK, fixed_value=0, category="System"),
+    sys0("BREAK", 1, "Breakpoint: exception 8 (stops like TRAP if exceptions are off)"),
+    sys0("ERET", 2, "Return from exception: PC = EPC, IE = PIE, IN_EXC = 0"),
+    Instruction("CSRR", 0x3E, SYS_FMT, (reg("Rd", I_X), uimm("csr", SYS_CSR)),
+                "CSRR Rd, csr", "Rd = CSR[csr]",
+                fixed_mask=I_Y.mask | SYS_TYPE.mask, fixed_value=SYS_TYPE.encode(3),
+                category="System"),
+    Instruction("CSRW", 0x3E, SYS_FMT, (uimm("csr", SYS_CSR), reg("Ra", I_Y)),
+                "CSRW csr, Ra", "CSR[csr] = Ra (when it retires)",
+                fixed_mask=I_X.mask | SYS_TYPE.mask, fixed_value=SYS_TYPE.encode(4),
+                category="System"),
+    Instruction("CSRRW", 0x3E, SYS_FMT,
+                (reg("Rd", I_X), uimm("csr", SYS_CSR), reg("Ra", I_Y)),
+                "CSRRW Rd, csr, Ra", "Rd = CSR[csr], then CSR[csr] = Ra",
+                fixed_mask=SYS_TYPE.mask, fixed_value=SYS_TYPE.encode(5),
+                category="System"),
     Instruction("HALT", 0x3F, R, (), "HALT", "Halt processor", category="System"),
 )
 
@@ -523,6 +578,8 @@ def format_operand(operand: Operand, value: int) -> str:
         return f"R{value}"
     if operand.kind == "branch":
         return f"0x{value:08X}"
+    if operand.name == "csr":
+        return CSR_BY_NUMBER.get(value, f"0x{value:03X}")
     return str(value)
 
 

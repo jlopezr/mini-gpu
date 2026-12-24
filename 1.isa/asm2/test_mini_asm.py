@@ -464,5 +464,44 @@ class RopSyntaxTest(unittest.TestCase):
                 self.words(line)
 
 
+class SystemFamilySyntaxTest(unittest.TestCase):
+    """La familia 0x3E (excepciones-interrupciones.md, Apendice A): BREAK, ERET y
+    las instrucciones CSR. Las palabras son las que usan los bancos de RTL
+    (48.fpga-cpu-exceptions/cpu_exception_tb.v), para que el ensamblador y el
+    hardware no puedan separarse sin que algo falle."""
+
+    def words(self, source: str) -> list[int]:
+        return new_asm.assemble(source)
+
+    def test_encodings(self):
+        self.assertEqual(self.words("""
+            TRAP
+            BREAK
+            ERET
+            CSRW TVEC, R1
+            CSRW STATUS, R2
+            CSRR R8, CAUSE
+            CSRR R9, EPC
+            CSRR R11, STATUS
+            CSRRW R3, SCRATCH, R4
+            CSRW SCRATCH, R1
+            CSRR R14, BADADDR
+            CSRW IRQ_MASK, R2
+        """), [0xF8000000, 0xF8001000, 0xF8002000, 0xF8014003, 0xF8024000,
+               0xF9003002, 0xF9203001, 0xF9603000, 0xF8645006, 0xF8014006,
+               0xF9C03004, 0xF8024005])
+
+    def test_numbers_and_names_agree(self):
+        self.assertEqual(self.words("CSRR R5, 1"), self.words("CSRR R5, EPC"))
+        self.assertEqual(self.words("CSRR R5, epc"), self.words("CSRR R5, EPC"))
+        self.assertEqual(self.words("CSRW 0x123, R1"), [0xF8014123])
+
+    def test_errors(self):
+        for line in ("CSRR R1", "CSRR R1, EPC, R2", "CSRW R1, EPC", "CSRRW R1, EPC",
+                     "CSRR R1, 0x1000", "ERET R1", "BREAK 1"):
+            with self.assertRaises(new_asm.AsmError, msg=line):
+                self.words(line)
+
+
 if __name__ == "__main__":
     unittest.main()

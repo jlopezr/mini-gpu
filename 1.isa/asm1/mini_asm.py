@@ -195,6 +195,22 @@ GETID_TYPES = {
     "GETARG": 4,
 }
 
+# La familia 0x3E: TRAP (tipo 0, el de siempre), BREAK, ERET y las instrucciones
+# CSR. El CSR va por nombre o por numero (excepciones-interrupciones.md §3).
+SYSTEM_NO_OPERAND_TYPES = {"BREAK": 1, "ERET": 2}
+SYSTEM_CSRR = 3
+SYSTEM_CSRW = 4
+SYSTEM_CSRRW = 5
+CSR_NAMES = {
+    "STATUS": 0x000,
+    "EPC": 0x001,
+    "CAUSE": 0x002,
+    "TVEC": 0x003,
+    "BADADDR": 0x004,
+    "IRQ_MASK": 0x005,
+    "SCRATCH": 0x006,
+}
+
 I3_SIGNED_OPS = {
     "ADDI", "LOAD", "STORE",
     "LOADB", "LOADUB", "STOREB", "LOADH", "LOADUH", "STOREH",
@@ -879,6 +895,16 @@ def parse_int(token: str) -> int:
         raise AsmError(f"entero inválido: {token}") from None
 
 
+def parse_csr(token: str) -> int:
+    name = token.strip().upper()
+    if name in CSR_NAMES:
+        return CSR_NAMES[name]
+    value = parse_int(token)
+    if not 0 <= value <= 0xFFF:
+        raise AsmError(f"numero de CSR fuera de rango 0..0xFFF: {token}")
+    return value
+
+
 def check_signed(value: int, bits: int, what: str) -> int:
     lo = -(1 << (bits - 1))
     hi = (1 << (bits - 1)) - 1
@@ -1342,6 +1368,29 @@ def assemble_instruction(line: SourceLine, labels: dict[str, int]) -> int:
                 f"cantidad de {mnemonic} fuera de rango 0..31: {amount}")
         return encode_r(OPCODES[SHIFT_IMM_OPS[mnemonic]], rd, ra, amount,
                         SHIFT_IMMEDIATE_BIT)
+
+    # La familia 0x3E (excepciones-interrupciones.md, Apendice A): el tipo en
+    # [15:12] y el numero de CSR en [11:0]. TRAP es el tipo 0.
+    if mnemonic in SYSTEM_NO_OPERAND_TYPES:
+        if ops:
+            raise AsmError(f"{mnemonic} no acepta operandos")
+        return encode_i(OPCODES["TRAP"], 0, 0, SYSTEM_NO_OPERAND_TYPES[mnemonic] << 12)
+
+    if mnemonic == "CSRR":
+        if len(ops) != 2:
+            raise AsmError("CSRR requiere: Rd, csr")
+        return encode_i(OPCODES["TRAP"], parse_reg(ops[0]), 0,
+                        (SYSTEM_CSRR << 12) | parse_csr(ops[1]))
+    if mnemonic == "CSRW":
+        if len(ops) != 2:
+            raise AsmError("CSRW requiere: csr, Ra")
+        return encode_i(OPCODES["TRAP"], 0, parse_reg(ops[1]),
+                        (SYSTEM_CSRW << 12) | parse_csr(ops[0]))
+    if mnemonic == "CSRRW":
+        if len(ops) != 3:
+            raise AsmError("CSRRW requiere: Rd, csr, Ra")
+        return encode_i(OPCODES["TRAP"], parse_reg(ops[0]), parse_reg(ops[2]),
+                        (SYSTEM_CSRRW << 12) | parse_csr(ops[1]))
 
     # GETTID/GETLANE/GETWARP/GETLWARP/GETARG Rd: mismo opcode, distinto `type`.
     if mnemonic in GETID_TYPES:

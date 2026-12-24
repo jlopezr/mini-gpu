@@ -1428,6 +1428,33 @@ def assemble_rop(mnemonic: str, ops: list[str]) -> int:
     return encode_real(mnemonic, Rd=parse_reg(ops[0]))
 
 
+# Instrucciones CSR (isa.md, capability `exceptions`): el CSR va por nombre
+# (STATUS, EPC, CAUSE, TVEC, BADADDR, IRQ_MASK, SCRATCH) o por numero.
+CSR_MNEMONICS = {"CSRR", "CSRW", "CSRRW"}
+
+
+def csr_number(token: str) -> int:
+    name = token.strip().upper()
+    if name in isa.CSR_NAMES:
+        return isa.CSR_NAMES[name]
+    value = parse_int(token)
+    if not 0 <= value <= 0xFFF:
+        raise AsmError(f"numero de CSR fuera de rango 0..0xFFF: {token}")
+    return value
+
+
+def assemble_csr(mnemonic: str, ops: list[str]) -> int:
+    if mnemonic == "CSRR":
+        require_operands(mnemonic, ops, 2, "Rd, csr")
+        return encode_real(mnemonic, Rd=parse_reg(ops[0]), csr=csr_number(ops[1]))
+    if mnemonic == "CSRW":
+        require_operands(mnemonic, ops, 2, "csr, Ra")
+        return encode_real(mnemonic, csr=csr_number(ops[0]), Ra=parse_reg(ops[1]))
+    require_operands(mnemonic, ops, 3, "Rd, csr, Ra")
+    return encode_real(mnemonic, Rd=parse_reg(ops[0]), csr=csr_number(ops[1]),
+                       Ra=parse_reg(ops[2]))
+
+
 def assemble_instruction(line: SourceLine, labels: dict[str, int]) -> int:
     parts = line.text.split(None, 1)
     mnemonic = parts[0].upper()
@@ -1447,6 +1474,9 @@ def assemble_instruction(line: SourceLine, labels: dict[str, int]) -> int:
 
     if mnemonic in ROP_MNEMONICS:
         return assemble_rop(mnemonic, ops)
+
+    if mnemonic in CSR_MNEMONICS:
+        return assemble_csr(mnemonic, ops)
 
     if mnemonic not in REAL_OPS:
         raise AsmError(f"instrucción desconocida: {mnemonic}")
