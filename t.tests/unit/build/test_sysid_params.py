@@ -67,6 +67,7 @@ ESPERADO = {
     # Como la 42 + SD (bit 13).
     "45.fpga-cpu-sd": (0x3A37, 0x7, 0x0200_0000),
     # Como la 45 + TIMER (bit 6) y controlador de interrupciones (bit 7).
+    "47.fpga-cpu-gpu-pipelined-lanes4": (0x1E37, 0x7, 0x0200_0000),
     "48.fpga-cpu-exceptions": (0x3AF7, 0x7, 0x0200_0000),
 }
 
