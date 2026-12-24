@@ -16,6 +16,7 @@ extern FILE *stderr;
 
 int putchar(int c);
 int puts(const char *s);
+int fputs(const char *s, FILE *stream);
 int vprintf(const char *fmt, va_list ap);
 int printf(const char *fmt, ...);
 int vfprintf(FILE *stream, const char *fmt, va_list ap);

@@ -294,6 +294,10 @@ int puts(const char *s) {
     return count + 1;
 }
 
+int fputs(const char *s, FILE *stream) {
+    return fprintf(stream, "%s", s) < 0 ? -1 : 0;
+}
+
 int vsnprintf(char *dst, size_t size, const char *fmt, va_list ap) {
     Buffer buffer;
     buffer.dst = dst;

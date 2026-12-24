@@ -39,8 +39,23 @@ int abs(int n) {
 
 void __mini_exit(void);
 
+#define ATEXIT_MAX 32u
+
+static void (*atexit_table[ATEXIT_MAX])(void);
+static unsigned atexit_count;
+
+int atexit(void (*function)(void)) {
+    if (atexit_count >= ATEXIT_MAX) return -1;
+    atexit_table[atexit_count++] = function;
+    return 0;
+}
+
 void exit(int status) {
     (void)status;
+    /* En orden inverso al registro; un handler que llame a exit() sigue con los que quedan. */
+    while (atexit_count != 0) {
+        atexit_table[--atexit_count]();
+    }
     __mini_exit();
     for (;;) {}
 }
