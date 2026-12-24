@@ -1,0 +1,15 @@
+{
+  "name": "cpu/libc/math-c",
+  "architecture": "cpu",
+  "build": {"command": ["make", "case"]},
+  "program": "../../../../_build/c/math_test.bin",
+  "requires": ["calls", "subword_memory", "shift_immediate", "compare", "alu_extended", "mul_div"],
+  "max_instructions": 4000000,
+  "timeout_seconds": 60,
+  "expect": {
+    "halted": true,
+    "error": false,
+    "pc": "0x00000050",
+    "registers": {"R1": 0}
+  }
+}

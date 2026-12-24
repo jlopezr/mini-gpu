@@ -120,14 +120,31 @@ double ldexp(double x, int exp) {
 }
 
 double fmod(double x, double y) {
-    double q;
+    double ax, ay, t, r;
 
     if (__mini_isnan(x) || __mini_isnan(y) || __mini_isinf(x) || y == 0.0)
         return __mini_nan;
     if (__mini_isinf(y))
         return x;
-    q = trunc(x / y);
-    return x - q * y;
+    ax = x < 0.0 ? -x : x;
+    ay = y < 0.0 ? -y : y;
+    if (ax < ay)
+        return x;
+    /* Resto exacto, sin dividir: x - trunc(x/y)*y redondea (q*y pierde bits) y, si x/y redondea a un entero de mas
+       o pasa de 2^53, se equivoca en una unidad entera. Aqui solo se duplica y se divide por 2, que es exacto, y se
+       resta t de r mientras quepa; r y t estan siempre a un factor 2, y entonces la resta no pierde ningun bit. */
+    t = ay;
+    while (t <= ax * 0.5)
+        t *= 2.0;
+    r = ax;
+    for (;;) {
+        if (r >= t)
+            r -= t;
+        if (t == ay)
+            break;
+        t *= 0.5;
+    }
+    return x < 0.0 ? -r : r;
 }
 
 /* ---- raices ---------------------------------------------------------------------------------------------- */
