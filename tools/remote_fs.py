@@ -27,10 +27,18 @@ que el programa manda fuera de una trama es texto suyo y se devuelve tal cual.
 
 No se sale de la carpeta servida: ni con "..", ni con rutas absolutas, ni por
 un enlace.
+
+Para saber que pidio el programa justo antes de que algo se callara, con la
+variable de entorno MINIGPU_FS_TRACE=<fichero> cada peticion deja una linea
+(segundos desde que arranco el servidor, operacion, detalle, resultado). El
+fichero se vacia al empezar y se escribe linea a linea, asi que sobrevive a
+que el proceso muera.
 """
 from __future__ import annotations
 
+import os
 import struct
+import time
 from pathlib import Path
 
 from tools.monitor_protocol import MAX_WRITE_BLOCK_SIZE, MonitorError
@@ -100,8 +108,31 @@ class Listing:
         self.entries.clear()
 
 
+def describe(operation: str, payload: bytes) -> str:
+    """Lo que pide una trama, en una linea legible (para el registro)."""
+    try:
+        if operation == "O":
+            return f"modo={chr(payload[0])} {payload[1:].decode('cp437')!r}"
+        if operation in ("D", "M", "X", "V"):
+            return repr(payload.decode("cp437").replace("\0", " -> "))
+        if operation == "R":
+            handle, position, count = struct.unpack("<BIH", payload)
+            return f"h={handle} pos={position} n={count}"
+        if operation == "W":
+            handle, position = struct.unpack("<BI", payload[:5])
+            return f"h={handle} pos={position} n={len(payload) - 5}"
+        if operation in ("r", "w"):
+            handle, position, count, address = struct.unpack("<BIHI", payload)
+            return f"h={handle} pos={position} n={count} dir=0x{address:08X}"
+        if operation in ("C", "N"):
+            return f"h={payload[0]}"
+        return ""
+    except (IndexError, struct.error, UnicodeDecodeError):
+        return "trama mal formada: " + payload[:16].hex()
+
+
 class RemoteFs:
-    def __init__(self, root: Path | str):
+    def __init__(self, root: Path | str, trace: str | None = None):
         self.root = Path(root).resolve()
         if not self.root.is_dir():
             raise ValueError(f"no es una carpeta: {root}")
@@ -109,6 +140,10 @@ class RemoteFs:
         self.pending = bytearray()     # trama a medio llegar
         self.files: dict[int, object] = {}
         self.memory = None             # BoardMemory: la pone `pump`
+        self.started = time.monotonic()
+        trace = trace if trace is not None else os.environ.get("MINIGPU_FS_TRACE")
+        # buffering=1: una linea por peticion, aunque el proceso muera a medias.
+        self.trace = open(trace, "w", buffering=1, encoding="utf-8") if trace else None
 
     # ---- tramas -------------------------------------------------------------
 
@@ -139,12 +174,18 @@ class RemoteFs:
         return bytes(text)
 
     def _answer(self, operation: str, payload: bytes) -> None:
+        error = None
         try:
             result = self._run(operation, payload)
             status = OK
-        except (OSError, ValueError, KeyError, IndexError, struct.error):
-            result, status = b"", FAILED
+        except (OSError, ValueError, KeyError, IndexError, struct.error) as exc:
+            result, status, error = b"", FAILED, exc
         self.outbox += MAGIC + struct.pack("<BH", status, len(result)) + result
+        if self.trace is not None:
+            outcome = "ok" if error is None else f"FALLO {type(error).__name__}: {error}"
+            self.trace.write(f"{time.monotonic() - self.started:9.3f}  {operation}  "
+                             f"{describe(operation, payload)}  ->  {outcome}"
+                             f"  ({len(result)} B)\n")
 
     # ---- operaciones --------------------------------------------------------
 
@@ -234,6 +275,11 @@ class RemoteFs:
         for stream in self.files.values():
             stream.close()
         self.files.clear()
+
+    def close_trace(self) -> None:
+        if self.trace is not None:
+            self.trace.close()
+            self.trace = None
 
 
 def pump(client, server: RemoteFs, on_text) -> bool:

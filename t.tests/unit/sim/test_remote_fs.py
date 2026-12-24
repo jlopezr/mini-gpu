@@ -98,6 +98,25 @@ class RemoteFsTest(unittest.TestCase):
                     self.assertEqual(1, self.ask("O", (mode + name).encode())[0])
         self.assertEqual(b"no", self.outside.read_bytes())
 
+    def test_registro_de_peticiones(self):
+        log = self.root.parent / "trace.log"
+        server = RemoteFs(self.root, trace=str(log))
+        self.addCleanup(server.close)
+        for operation, payload in (("O", b"rhola.txt"), ("O", b"rnoesta"),
+                                   ("D", b""), ("Z", b"")):
+            server.feed(frame(operation, payload))
+        server.feed(MAGIC + b"\x52\x02")       # una trama a medias no deja linea
+        server.close_trace()
+        lines = log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(4, len(lines))
+        self.assertIn("O  modo=r 'hola.txt'  ->  ok  (5 B)", lines[0])
+        self.assertIn("modo=r 'noesta'  ->  FALLO FileNotFoundError", lines[1])
+        self.assertIn("D  ''  ->  ok", lines[2])
+        self.assertIn("Z    ->  FALLO ValueError: operacion desconocida", lines[3])
+
+    def test_sin_variable_no_hay_registro(self):
+        self.assertIsNone(self.server.trace)
+
     def test_errores(self):
         self.assertEqual(1, self.ask("O", b"rnoesta")[0])
         self.assertEqual(1, self.ask("C", b"\x05")[0])
