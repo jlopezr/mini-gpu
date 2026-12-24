@@ -721,22 +721,94 @@ funcionan, y no verlo señala aguas arriba.
 
 ## 10. TIMER — `0x80300000`
 
-Reservado para el timer del sistema. Su interfaz **no se define todavía**.
-Mientras no exista, `DEVICES.TIMER = 0` y cualquier acceso genera error.
+El timer del sistema. Lo implementa `48.fpga-cpu-exceptions` (`timer_mmio.v`) y lo
+modela el simulador funcional (`tools/sim_irq.py`). Donde no existe,
+`DEVICES.TIMER = 0` y cualquier acceso genera error.
 
 **Aquí vive el reloj de pared**, y esa es la razón de que no esté en los bloques
 de PERFORMANCE. Medir trabajo y medir tiempo son dos preguntas distintas, y
 §12.3 explica por qué mezclarlas da respuestas falsas.
 
+| Offset | Registro | Acceso | Función |
+|---:|---|---|---|
+| `+0x00` | `TIME_LO` | R | Contador de 64 bits, parte baja. Leerlo congela `TIME_HI`. |
+| `+0x04` | `TIME_HI` | R | Parte alta, la del instante en que se leyó `TIME_LO`. |
+| `+0x08` | `COMPARE_LO` | R/W | Valor de comparación, parte baja. |
+| `+0x0C` | `COMPARE_HI` | R/W | Valor de comparación, parte alta. |
+| `+0x10` | `CTRL` | R/W | Bit 0 `ENABLE`; bit 1 `PERIODIC`. Los demás bits son reservados: escribirlos da error. |
+| `+0x14` | `PERIOD` | R/W | Intervalo de recarga en modo periódico. |
+| `+0x18` | `HZ` | R | Frecuencia del contador en Hz. |
+
+- El contador cuenta ciclos de `clk` y **no se detiene** aunque los núcleos estén
+  parados. Tras el reset vale cero y el timer está desarmado.
+- Con `ENABLE`, el timer **dispara** cuando `TIME >= COMPARE`. El disparo es un evento de
+  un ciclo para el controlador de interrupciones (§11, fuente 0).
+- Al disparar, en modo periódico se suma `PERIOD` a `COMPARE`. En modo de un solo
+  disparo, o con `PERIOD = 0` (que no daría avance), se borra `ENABLE`. Escribir un
+  `COMPARE` nuevo con `ENABLE` vuelve a armarlo.
+- Un `COMPARE` que el contador ya ha pasado dispara en el ciclo siguiente.
+- `TIME_LO`, `TIME_HI` y `HZ` son de solo lectura: escribirlos da error, igual que
+  cualquier offset por encima de `+0x18`.
+- En el **simulador** el contador cuenta instrucciones retiradas, no ciclos, y solo
+  avanza mientras la CPU corre. `HZ` devuelve la frecuencia de la placa, así que el
+  tiempo que ve el programa es más corto que el real.
+
 ---
 
 ## 11. INTERRUPT CONTROLLER — `0x80400000` · DMA — `0x80500000`
 
-Reservados. Sus interfaces no se congelan todavía, y sus bits de `DEVICES` están
-a cero mientras no existan.
+El **controlador de interrupciones** lo implementa `48.fpga-cpu-exceptions`
+(`intc_mmio.v`) y lo modela el simulador funcional. Donde no existe,
+`DEVICES.INTERRUPT_CONTROLLER = 0` y cualquier acceso genera error. El **DMA** sigue
+reservado: ver §11.1 para el experimento de la 38.
 
-Del controlador de interrupciones se prevén al menos estas fuentes:
-`GPU.WARP_DONE`, error de GPU y TIMER.
+Son 32 fuentes y una sola salida hacia la CPU, que la acepta entre dos instrucciones
+según [`isa.md`](isa.md#sistema-excepciones-y-csr-capability-exceptions).
+
+| Offset | Registro | Acceso | Función |
+|---:|---|---|---|
+| `+0x00` | `PENDING` | R / W1C | Fuentes pendientes, un bit por fuente. Escribir un 1 borra los eventos 0 a 2. |
+| `+0x04` | `ENABLE` | R/W | Habilitación individual. |
+| `+0x08` | `ACTIVE` | R | `PENDING & ENABLE`. Escribirlo da error. |
+| `+0x0C` | `CLAIM` | R | Fuente activa de menor índice, o `0xFFFFFFFF`. Escribirlo da error. |
+| `+0x10` | `MASTER_ERR` | R / W1C | Qué maestro de la malla de memoria recibió un error: bit 0 vídeo, bit 1 audio, bit 2 ROP. |
+
+La línea hacia la CPU es `|(PENDING & ENABLE)`, registrada: añade un ciclo de latencia.
+
+| Fuente | Tipo | Origen |
+|---:|---|---|
+| 0 | evento | `TIMER` (§10) |
+| 1 | evento | `VBLANK`: fin de frame de vídeo |
+| 2 | evento | `MASTER_ERROR`: algún bit nuevo de `MASTER_ERR` |
+| 3 | nivel | `SERIAL_RX`: la cola de entrada del puerto serie tiene datos |
+| 4 | nivel | `INPUT`: la FIFO de teclado y ratón tiene eventos |
+| 5 | nivel | `AUDIO_LOW`: el anillo de audio está bajo |
+| 6–31 | — | Reservadas |
+
+- **Eventos** (0 a 2): se capturan aunque la fuente esté deshabilitada y se borran
+  escribiendo un 1 en `PENDING`. Si llega un evento en el mismo ciclo en que se borra su
+  bit, **gana la captura**.
+- **Niveles** (3 a 5): su bit refleja la señal del periférico. Escribir un 1 no hace
+  nada: el manejador quita la causa en el propio periférico (leer la cola, rellenar el
+  anillo).
+- `MASTER_ERR` aparte apunta **quién** falló. Borrarlo no borra la fuente 2, que es otro
+  `W1C` de `PENDING`.
+
+**`AUDIO_LOW` y `LOW_WATER`.** El bloque de audio (`0x80700000`) tiene un registro
+`LOW_WATER` en `+0x44` (R/W, 32 bits, cero tras el reset), medido en **frames**, la
+unidad de los cursores del anillo:
+
+```text
+AUDIO_LOW = ENABLE && LOW_WATER != 0 && (WRITE_CURSOR - READ_CURSOR) < LOW_WATER
+```
+
+Con `LOW_WATER = 0` la fuente está apagada. Si `WRITE_CURSOR - READ_CURSOR` supera el
+tamaño del anillo, el lector se resincroniza y eso no cuenta como «bajo». El simulador
+no modela audio, así que esta fuente solo existe en el RTL; en el simulador las fuentes
+3 y 4 reflejan las colas serie y de entrada, y la 5 vale cero salvo que un test la fije.
+
+Del controlador se prevén además estas fuentes, sin asignar todavía:
+`GPU.WARP_DONE` y error de GPU.
 
 INPUT (teclado y ratón, `0x80600000`) se define en §25. Se numera al final para no
 renumerar las secciones existentes (§1.5).

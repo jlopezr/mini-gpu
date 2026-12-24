@@ -46,6 +46,7 @@ propuestas se enumeran en §7.1.
 | `minmax`          | `0x1E`, `func6 = 0x00–0x03` | `MIN`, `MAX`, `MINU`, `MAXU`                         |
 | `clz`             | `0x1E`, `func6 = 0x09`  | `CLZ`                                                    |
 | `compare`         | `0x26–0x27`             | `SLT`, `SLTU`                                            |
+| `exceptions`      | `0x3E`, `type = 1–5`    | `BREAK`, `ERET`, `CSRR`, `CSRW`, `CSRRW` y las excepciones precisas |
 
 En las tablas de opcodes, **Base** significa que no se requiere una capability
 adicional; no es el nombre de una capability del runner. Los desplazamientos
@@ -317,7 +318,12 @@ Las capabilities de las filas con estado «Propuesta v0.2» son nombres propuest
 | `0x3D`; `extra[6:5] = 0` | Conversión FP32 | `fp32` | `FTOI` | `Rd, Ra, fbits` | Vigente | Sí / No | [isa.md §3](#aritmética-fp32-capability-fp32) |
 | `0x3D`; `extra[6:5] = 1` | Conversión FP32 | `fp32` | `ITOF` | `Rd, Ra, fbits` | Vigente | Sí / No | [isa.md §3](#aritmética-fp32-capability-fp32) |
 | `0x3D`; `extra[6:5] = 2` | Raíz cuadrada FP32 | `fp32_sqrt` | `FSQRT` | `Rd, Ra` | Propuesta v0.2 | No / No | [isa.md §7.3](#fsqrt-contrato-propuesto) |
-| `0x3E` | Sistema | Base | `TRAP` | — | Vigente | Sí / Sí | [isa.md §3](#sistema-y-simt) |
+| `0x3E`; `type = 0` | Sistema | Base | `TRAP` | — | Vigente | Sí / Sí | [isa.md §3](#sistema-y-simt) |
+| `0x3E`; `type = 1` | Sistema | `exceptions` | `BREAK` | — | Vigente | Sí / No | [isa.md §3](#sistema-excepciones-y-csr-capability-exceptions) |
+| `0x3E`; `type = 2` | Sistema | `exceptions` | `ERET` | — | Vigente | Sí / No | [isa.md §3](#sistema-excepciones-y-csr-capability-exceptions) |
+| `0x3E`; `type = 3` | Sistema | `exceptions` | `CSRR` | `Rd, csr` | Vigente | Sí / No | [isa.md §3](#sistema-excepciones-y-csr-capability-exceptions) |
+| `0x3E`; `type = 4` | Sistema | `exceptions` | `CSRW` | `csr, Ra` | Vigente | Sí / No | [isa.md §3](#sistema-excepciones-y-csr-capability-exceptions) |
+| `0x3E`; `type = 5` | Sistema | `exceptions` | `CSRRW` | `Rd, csr, Ra` | Vigente | Sí / No | [isa.md §3](#sistema-excepciones-y-csr-capability-exceptions) |
 | `0x3F` | Sistema | Base | `HALT` | — | Vigente | Sí / Sí | [isa.md §3](#sistema-y-simt) |
 
 `HALT` detiene la CPU; en GPU retira las lanes activas como `EXIT`. Los detalles
@@ -671,7 +677,7 @@ son instrucciones de la arquitectura GPU, sin capability adicional en el runner.
 | `0x34–0x36` | — | — | Reservadas para GPU (`0x34–0x35`: branches inmediatos propuestos) |
 |      `0x37` | `ROP*`    | ver §7.5  | Propuesta: familia ROP (capability `rop`); en la GPU, reservada |
 | `0x38–0x3D` | `FADD/FSUB/FMUL/FDIV`, `FEQ/FLT/FLE`, `FTOI/ITOF` | — | Extensión `fp32`, ver arriba |
-|      `0x3E` | `TRAP`    | —         | Parada explícita con estado de error |
+|      `0x3E` | `TRAP`, `BREAK`, `ERET`, `CSRR`, `CSRW`, `CSRRW` | ver abajo | Familia de sistema por `type`; `TRAP` (`type = 0`) es la parada explícita con estado de error |
 |      `0x3F` | `HALT`    | —         | Definida e implementada              |
 
 `GETTID` escribe en `Rd` el identificador lineal del thread residente. En
@@ -754,8 +760,10 @@ y el de `32` los implementan. **Faltan** el modelo de ciclos de `25` y el RTL.
 la misma semántica que `EXIT`.
 
 `TRAP` detiene la CPU con un error distinguible de `HALT`. El PC observable
-queda en la dirección de `TRAP`. No salta a un vector y no puede reanudarse sin
-reset. En MiniGPU provoca una parada global con error.
+queda en la dirección de `TRAP`. Sin la capability `exceptions`, o con `STATUS.EE = 0`,
+no salta a un vector y no puede reanudarse sin reset. Con `EE = 1` es una excepción
+más (causa 3), como se describe en «Sistema: excepciones y CSR». En MiniGPU provoca
+una parada global con error.
 
 `NOP`, `TRAP` y `HALT` exigen sus 26 bits bajos a cero. Los campos marcados
 como reservados deben ser cero. Un opcode soportado con
@@ -763,6 +771,112 @@ campos reservados distintos de cero produce `ERROR_INVALID_ENCODING`; un opcode
 reservado o desconocido produce `ERROR_INVALID_OPCODE`. La única excepción es la
 descrita arriba: en `SHL`, `SHR` y `SAR` el campo reservado es `extra[9:0]`
 porque el bit 10 selecciona la cantidad inmediata.
+
+### Sistema: excepciones y CSR (capability `exceptions`)
+
+El diseño completo, con sus razones y lo que queda por hacer, está en
+[`excepciones-interrupciones.md`](excepciones-interrupciones.md). Aquí va el
+contrato.
+
+El opcode `0x3E` es una **familia de instrucciones de sistema**, con el mismo esquema
+que `GETID`. Formato I-Type:
+
+```text
+31          26 25    21 20    16 15    12 11                 0
+┌─────────────┬────────┬────────┬────────┬────────────────────┐
+│    0x3E     │   X    │   Y    │  type  │        csr         │
+└─────────────┴────────┴────────┴────────┴────────────────────┘
+      6           5         5        4             12
+```
+
+| `type` | Mnemónico | Operandos | `X` | `Y` | `csr` |
+|---:|---|---|---|---|---|
+| 0 | `TRAP` | — | 0 | 0 | 0 |
+| 1 | `BREAK` | — | 0 | 0 | 0 |
+| 2 | `ERET` | — | 0 | 0 | 0 |
+| 3 | `CSRR` | `Rd, csr` | `Rd` | 0 | número |
+| 4 | `CSRW` | `csr, Ra` | 0 | `Ra` | número |
+| 5 | `CSRRW` | `Rd, csr, Ra` | `Rd` | `Ra` | número |
+
+- **`TRAP` no cambia.** Con todos los campos a cero es el `TRAP` de siempre: los
+  binarios existentes se ejecutan igual.
+- Una implementación **sin** la capability `exceptions` solo admite `type = 0`; los
+  demás tipos producen `ERROR_INVALID_ENCODING`, igual que `GETID` con los tipos que
+  no admite. Lo mismo ocurre con un `type` mayor que 5, con campos que deben valer
+  cero y no los valen, y con un número de CSR que no existe.
+- `CSRRW` lee el CSR en `Rd` y escribe `Ra` en él **de forma atómica**: `Rd` recibe el
+  valor anterior. `CSRR` y `CSRW` son los casos de una sola dirección.
+- Los accesos a CSR se ejecutan al retirar, en orden y sin especulación.
+- En ensamblador el CSR se escribe por nombre (`STATUS`, `EPC`, `CAUSE`, `TVEC`,
+  `BADADDR`, `IRQ_MASK`, `SCRATCH`) o por número: `CSRW TVEC, R1`, `CSRRW R3, SCRATCH, R4`,
+  `CSRR R5, 0x001`.
+
+**Registros de sistema.** Un único nivel de privilegio; todos valen cero tras el reset.
+
+| CSR | Nombre | Función |
+|---:|---|---|
+| `0x000` | `STATUS` | `IE` (bit 0), `PIE` (1), `EE` (2), `IN_EXC` (3). Los demás bits se leen como cero. |
+| `0x001` | `EPC` | PC de retorno. Escribible, para que el manejador pueda avanzarlo. Los dos bits bajos se ignoran. |
+| `0x002` | `CAUSE` | Causa de la última entrada al manejador. El bit 31 distingue interrupción (1) de excepción (0). |
+| `0x003` | `TVEC` | Dirección del manejador, alineada a palabra. |
+| `0x004` | `BADADDR` | Dirección implicada en el último fallo de acceso a memoria. |
+| `0x005` | `IRQ_MASK` | Máscara de la línea de interrupción de la CPU: solo el bit 0 se usa hoy. |
+| `0x006` | `SCRATCH` | Registro libre del manejador. Con `CSRRW` permite intercambiarlo por un registro general y tener uno libre sin guardar nada antes. |
+
+**Cuándo se toma una excepción.** El reset deja `EE = 0`, y entonces la CPU se
+comporta como siempre: un fallo la **para** con `error` y su código, sin tocar ningún
+CSR. Con `EE = 1` y fuera de un manejador (`IN_EXC = 0`), un fallo se **toma**:
+
+```text
+EPC            <- PC de la instrucción que falló
+CAUSE          <- causa
+BADADDR        <- dirección implicada (solo en fallos de acceso a memoria)
+STATUS.PIE     <- STATUS.IE
+STATUS.IE      <- 0
+STATUS.IN_EXC  <- 1
+PC             <- TVEC
+```
+
+La excepción es **precisa**: la instrucción que falló y las posteriores no han escrito
+nada, ni registros ni memoria. Una excepción síncrona con `IN_EXC = 1` (doble fallo)
+no se toma: la CPU para con error y el código de la segunda causa. El error de la
+ROP (`ERROR_ROP`) es asíncrono y nunca se vectoriza: siempre para.
+
+`ERET` restaura `IE` desde `PIE`, borra `IN_EXC` y salta a `EPC` en una sola operación.
+Por eso es una instrucción y no basta con un `JR`: entre las dos operaciones podría
+colarse una interrupción. `BREAK` es una excepción síncrona con `CAUSE = 8`; con
+`EE = 0` se comporta como `TRAP`. Su `EPC` es el propio `BREAK`: para continuar, el
+manejador suma 4 a `EPC` antes de `ERET`.
+
+| Código | Causa |
+|---:|---|
+| 1 | Opcode inválido |
+| 2 | Acceso a memoria (desalineado, fuera de rango o error de bus) |
+| 3 | `TRAP` |
+| 4 | División por cero |
+| 5 | Codificación inválida o CSR inexistente |
+| 7 | ROP (no se vectoriza nunca) |
+| 8 | `BREAK` |
+| `0x80000000` | Interrupción |
+
+Los códigos 1 a 7 son los `ERROR_*` que la CPU ya usaba, así que `CAUSE` coincide con
+el `error_code` que ve el monitor.
+
+**Interrupciones.** La CPU tiene una línea de interrupción. Se acepta en la frontera
+entre dos instrucciones cuando `STATUS.IE`, la línea, `IRQ_MASK[0]` y `!IN_EXC` valen 1.
+Entra como una excepción, con `CAUSE = 0x80000000` y `EPC` igual a la instrucción que
+**aún no** se ha ejecutado. No se acepta justo después de `ERET`, `CSRW`, `CSRRW` ni
+`HALT`: la instrucción siguiente se ejecuta antes, para que quien activa `IE` no sea
+interrumpido a medio cambiar el estado. Dentro de un manejador no hay anidamiento salvo
+que el programa active `IE` a mano. Quien genera la línea es el controlador de
+[`mmio.md` §11](mmio.md#11-interrupt-controller--0x80400000--dma--0x80500000).
+
+**Estado.** Implementado en `48.fpga-cpu-exceptions` (RTL), en `2.cpu-sim-func`
+(simulador funcional), en `asm1` y `asm2` y en `mini-dis`. Los CSR `NMI_EPC`
+(`0x010`) y `NMI_SCRATCH` (`0x011`), la NMI del botón HOME y los puntos de parada y de
+vigilancia por hardware están diseñados pero **no implementados**: leerlos o escribirlos
+da `ERROR_INVALID_ENCODING`, y los códigos de causa 9 y 10 no se generan. La
+capability `exceptions` no tiene todavía un bit en `ISA_PROFILE`.
 
 ## 4. Programa binario
 

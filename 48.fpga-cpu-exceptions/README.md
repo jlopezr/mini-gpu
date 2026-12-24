@@ -1,8 +1,47 @@
-# CPU pipelined con microSD por SPI
+# CPU con excepciones precisas, interrupciones y timer
 
-Prototipo 45: copia del [42](../42.fpga-cpu-hdmi-audio/) con un bloque nuevo
-para la microSD de la placa. Identificación de monitor `6.45` (UART a 3 Mbaud y escrituras de bloque de 8 KiB, como el 42). El resto (CPU,
-SDRAM, ROP, vídeo y audio HDMI) es el del 42 y está documentado allí.
+Prototipo 48: copia del [45](../45.fpga-cpu-sd/) con una extensión de la ISA que
+permite al software atender fallos e interrupciones. Todo lo que no se describe en
+esta sección (CPU, SDRAM, ROP, vídeo, audio HDMI, microSD y `/pc`) es el del 45, y
+las secciones de más abajo, de la microSD en adelante, son las del 45 sin cambios.
+
+El diseño y sus razones están en
+[`../1.isa/excepciones-interrupciones.md`](../1.isa/excepciones-interrupciones.md); el
+contrato de la ISA, en [`isa.md`](../1.isa/isa.md#sistema-excepciones-y-csr-capability-exceptions),
+y el de los bloques MMIO, en [`mmio.md`](../1.isa/mmio.md) §10 y §11.
+
+## Lo que añade el 48
+
+| Pieza | Fichero | Qué hace |
+|---|---|---|
+| CSR | `cpu_csr.v` | `STATUS`, `EPC`, `CAUSE`, `TVEC`, `BADADDR`, `IRQ_MASK` y `SCRATCH`. |
+| Familia `0x3E` | `cpu.v` | `BREAK`, `ERET`, `CSRR`, `CSRW` y `CSRRW`; `TRAP` no cambia. |
+| Excepciones precisas | `cpu.v` | Con `STATUS.EE = 1` un fallo salta a `TVEC` con `EPC` en la instrucción que falló. Con `EE = 0` (reset) la CPU para con error, como el 45. |
+| Interrupción | `cpu.v` | Una línea `irq`, aceptada entre dos instrucciones. |
+| Timer | `timer_mmio.v` (`0x80300000`) | Reloj de pared de 64 bits con comparador, un disparo o periódico. |
+| Controlador | `intc_mmio.v` (`0x80400000`) | 32 fuentes, `PENDING`/`ENABLE`/`CLAIM` y `MASTER_ERR`. |
+| `LOW_WATER` | `audio_mmio.v` (`0x80700044`) | Umbral en frames para la fuente `AUDIO_LOW`. |
+
+Fuentes del controlador: 0 `TIMER`, 1 `VBLANK`, 2 `MASTER_ERROR` (errores de memoria
+de vídeo, audio y ROP, que antes se ignoraban), 3 `SERIAL_RX`, 4 `INPUT` y
+5 `AUDIO_LOW`. `DEVICES` anuncia `TIMER` e `INTERRUPT_CONTROLLER` (`0x3AF7`).
+
+**Bancos** (`apio test`, 29 en total): `cpu_csr_tb`, `cpu_exception_tb`,
+`cpu_interrupt_tb`, `timer_intc_tb` y `level_sources_tb` son los nuevos.
+
+**Ensamblador, simulador y depurador:** `asm1` y `asm2` ensamblan la familia por nombre
+de CSR, `mini-dis` la desensambla y el simulador funcional (`2.cpu-sim-func`) la ejecuta
+con las mismas reglas.
+
+**Síntesis (24-dic-2026).** Diamond: cumple los cuatro relojes, `clk_mem` a 104,58 MHz
+(exigido 100), holgura de setup de 0,438 ns y 37.063 LUT4 (45 %), unas 1.100 más que el
+45. Es de antes de cablear `SERIAL_RX`, `INPUT` y `AUDIO_LOW`. El build con apio
+(`nextpnr`) **no ha terminado**: el enrutado no convergía en 40 minutos y se paró al
+modificar el RTL. **No hay bitstream de apio del 48** ni se ha probado en la placa.
+
+**Pendiente:** la NMI del botón HOME, los puntos de parada y la vigilancia de datos por
+hardware, y la traza de saltos (`excepciones-interrupciones.md` §7 y §8), que no
+están implementadas.
 
 Además, aquí el monitor accede a la SDRAM **también con la CPU en marcha**
 (`monitor_mem_adapter_128.v`), para que `/pc` mueva bloques sin pasar por el

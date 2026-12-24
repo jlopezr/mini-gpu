@@ -15,6 +15,22 @@ todas las extensiones posteriores a la v0.1:
 | `MULHI`, `DIVU`, `REM`, `REMU` | [`../21.fpga-cpu-hdmi-alu`](../21.fpga-cpu-hdmi-alu) |
 | `SHLI`, `SHRI`, `SARI` | 21 |
 | `R0` cableado a cero | 21 |
+| `BREAK`, `ERET`, `CSRR`, `CSRW`, `CSRRW`, excepciones precisas, interrupción, timer y controlador de interrupciones | [`../48.fpga-cpu-exceptions`](../48.fpga-cpu-exceptions) |
+
+Lo último de la lista se describe en
+[`isa.md`](../1.isa/isa.md#sistema-excepciones-y-csr-capability-exceptions) y en
+[`mmio.md`](../1.isa/mmio.md) §10 y §11. En el simulador:
+
+- Los CSR y las excepciones son parte de la CPU; con `STATUS.EE = 0` (reset) todo se
+  comporta como antes. `CPU.irq` es la línea de interrupción.
+- El timer y el controlador (`tools/sim_irq.py`) son **opcionales**, como la microSD:
+  se pasan al constructor (`CPU(timer=TimerDevice(), intc=InterruptController())`) y
+  solo entonces existen `0x80300000` y `0x80400000`. No hay todavía opciones de la
+  línea de órdenes para activarlos.
+- El timer cuenta **instrucciones retiradas**, no ciclos, y solo mientras la CPU corre.
+- De las fuentes de nivel del controlador, el simulador conecta `SERIAL_RX` e `INPUT`;
+  `AUDIO_LOW` queda a cero porque no modela audio.
+- Pruebas: `test_minicpu_exceptions.py` y `test_sim_irq.py`.
 
 Aquí es donde se prueba primero una instrucción nueva; por eso el backend
 declara las ocho capacidades y los casos de
