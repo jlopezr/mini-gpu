@@ -926,6 +926,12 @@ class CPU:
         if rop_error and not self.rop_error_seen:
             master_error = 4
         self.rop_error_seen = rop_error
+        # Fuentes de nivel: su bit refleja al periferico, sin captura. Donde no
+        # hay periferico se deja lo que haya puesto quien use el simulador.
+        if self.serial is not None:
+            self.intc.lvl_serial_rx = len(self.serial.rx) > 0
+        if self.input is not None:
+            self.intc.lvl_input = len(self.input.fifo) > 0
         self.intc.tick(timer_event, self.vblank_event, master_error)
         self.vblank_event = False
         self.irq = self.intc.irq

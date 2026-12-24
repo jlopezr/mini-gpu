@@ -226,6 +226,35 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(cpu.regs[8], 60)
         self.assertEqual(cpu.intc.read(INTC_PENDING), 1)    # capturado, pero nadie lo atiende
 
+    def test_el_serie_con_datos_levanta_la_fuente_3_hasta_vaciar_la_cola(self) -> None:
+        from tools.sim_devices import SerialDevice
+        cpu = CPU(memory_size=64, serial=SerialDevice(stdin=b"ab"),
+                  timer=TimerDevice(), intc=InterruptController())
+        cpu.intc.write(INTC_ENABLE, 1 << 3)
+        cpu.step()
+        self.assertEqual(cpu.intc.read(INTC_PENDING), 1 << 3)
+        self.assertEqual(cpu.intc.read(INTC_CLAIM), 3)
+        self.assertTrue(cpu.irq)
+        cpu.serial.rx.clear()           # el manejador quita la causa: lee la cola
+        cpu.step()
+        self.assertEqual(cpu.intc.read(INTC_PENDING), 0)
+        self.assertFalse(cpu.irq)
+
+    def test_la_entrada_con_eventos_levanta_la_fuente_4(self) -> None:
+        from tools.sim_devices import InputDevice
+        cpu = CPU(memory_size=64, input_device=InputDevice(),
+                  timer=TimerDevice(), intc=InterruptController())
+        cpu.intc.write(INTC_ENABLE, 1 << 4)
+        cpu.step()
+        self.assertFalse(cpu.irq)
+        cpu.input.fifo.append(0x1234)
+        cpu.step()
+        self.assertEqual(cpu.intc.read(INTC_CLAIM), 4)
+        self.assertTrue(cpu.irq)
+        cpu.input.fifo.clear()
+        cpu.step()
+        self.assertFalse(cpu.irq)
+
     def test_sysid_declara_timer_e_intc_solo_si_estan(self) -> None:
         sin = CPU(memory_size=64)
         con = CPU(memory_size=64, timer=TimerDevice(), intc=InterruptController())
