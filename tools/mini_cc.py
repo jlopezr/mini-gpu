@@ -59,11 +59,31 @@ def run(*command: str, report: bool = False) -> None:
         sys.stderr.write(done.stderr)
 
 
+def unit_names(units: list[Path]) -> dict[Path, str]:
+    """Nombre unico de cada unidad: el del fichero, o con carpetas delante si otro `.c` se llama igual.
+
+    Los proyectos grandes repiten nombres en carpetas distintas (`frame/frame_terrain.c` y
+    `supersight/frame_terrain.c`, o `math/math.c` y el `math.c` del runtime). Solo las unidades repetidas
+    llevan prefijo, asi que los programas de siempre mantienen los nombres de sus intermedios."""
+    names = {unit: unit.stem for unit in units}
+    pending = [unit for unit in units if sum(other.stem == unit.stem for other in units) > 1]
+    depth = 1
+    while pending and depth < 64:
+        for unit in pending:
+            names[unit] = re.sub(r"[^A-Za-z0-9_]", "_", "_".join((*unit.parts[-depth - 1:-1], unit.stem)))
+        taken = [names[unit] for unit in units]
+        pending = [unit for unit in pending if taken.count(names[unit]) > 1]
+        depth += 1
+    return names
+
+
 def lower_c(source: Path, outdir: Path, includes: tuple[Path, ...] = (), defines: tuple[str, ...] = (),
-            fp32: bool = False) -> Path:
-    """C -> .s sin arranque. `fp32`: float con FADD/FSUB/FMUL/FDIV (mini-lcc --fp32)."""
+            fp32: bool = False, name: str | None = None) -> Path:
+    """C -> .s sin arranque. `fp32`: float con FADD/FSUB/FMUL/FDIV (mini-lcc --fp32).
+
+    `name`: nombre del intermedio y de la unidad (por defecto el del fichero)."""
     outdir.mkdir(parents=True, exist_ok=True)
-    plain = outdir / f"{source.stem}.s"
+    plain = outdir / f"{name or source.stem}.s"
     flags = [arg for folder in (*C_INCLUDE_DIRS, *includes) for arg in ("-I", folder)]
     flags += [arg for define in defines for arg in ("-D", define)]
     run(TOOLS / "mini-lcc", source, "--no-crt", *(["--fp32"] if fp32 else []), *flags, "-o", plain)
@@ -228,9 +248,9 @@ def build(program: Path, output: Path | None = None, board: bool = False,
     files = (program, *map(Path.resolve, sources))
     units = [path for path in files if path.suffix == ".c"]
     by_hand = [path for path in files if path.suffix != ".c"]
-    stems = [unit.stem for unit in units]
-    if len(set(stems)) != len(stems):     # cada unidad deja <stem>.s en outdir: no pueden repetirse
-        raise BuildError(f"dos unidades con el mismo nombre: {', '.join(map(str, units))}")
+    names = unit_names(units)             # cada unidad deja <nombre>.s en outdir: no pueden repetirse
+    if len(set(names.values())) != len(units):
+        raise BuildError(f"la misma unidad dos veces: {', '.join(map(str, units))}")
     startup = [CRT0] if units else []
     compiled = []
     if units:
@@ -239,7 +259,8 @@ def build(program: Path, output: Path | None = None, board: bool = False,
         if sys.platform == "win32":
             ensure_msvc_environment()
         with ThreadPoolExecutor(max_workers=min(len(units), os.cpu_count() or 1)) as pool:
-            plains = list(pool.map(lambda unit: lower_c(unit, outdir, includes, defines, fp32), units))
+            plains = list(pool.map(lambda unit: lower_c(unit, outdir, includes, defines, fp32, names[unit]),
+                                   units))
         share_runtime(plains)
         optimized = optimize_s(plains, startup + by_hand, outdir / f"{program.stem}.opt.s",
                                opt_stats)
