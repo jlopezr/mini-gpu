@@ -6,7 +6,25 @@
 
 void *memset(void *dst, int value, size_t n) {
     unsigned char *d = (unsigned char *)dst;
-    while (n--) *d++ = (unsigned char)value;
+    unsigned char byte = (unsigned char)value;
+    /* Palabras cuando se puede (la CPU no admite accesos desalineados): ~5x menos instrucciones por byte. */
+    while (n != 0 && ((unsigned)d & 3U) != 0) {
+        *d++ = byte;
+        --n;
+    }
+    if (n >= 4) {
+        unsigned word = (unsigned)byte * 0x01010101U;
+        unsigned *dw = (unsigned *)d;
+        for (; n >= 16; n -= 16, dw += 4) {
+            dw[0] = word;
+            dw[1] = word;
+            dw[2] = word;
+            dw[3] = word;
+        }
+        for (; n >= 4; n -= 4) *dw++ = word;
+        d = (unsigned char *)dw;
+    }
+    while (n--) *d++ = byte;
     return dst;
 }
 

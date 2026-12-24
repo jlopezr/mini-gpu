@@ -12,6 +12,7 @@ unsigned char a[37], b[37];
 unsigned w[10], v[10];
 char text[32];
 unsigned heap[64];
+unsigned char m[48];
 
 int main(void) {
     int errors = 0, i;
@@ -66,7 +67,20 @@ int main(void) {
     if (snprintf(text, 5, "abcdef") != 6 || strcmp(text, "abcd") != 0) errors |= 524288;
     if (snprintf(text, sizeof text, "%5.3s", "doom") != 5 || strcmp(text, "  doo") != 0)
         errors |= 1048576;
-    mini_heap_init(heap, sizeof heap);
+    /* memset: todos los desalineamientos de inicio y longitudes que cruzan palabras y bloques de 16 bytes. */
+    {
+        int off, len;
+        for (off = 0; off < 4; off++) {
+            for (len = 0; len <= 24; len++) {
+                memset(m, 0x5A, sizeof m);
+                if (memset(m + 1 + off, 0x33, (size_t)len) != m + 1 + off) errors |= 8388608;
+                for (i = 0; i < (int)sizeof m; i++) {
+                    unsigned char want = (i >= 1 + off && i < 1 + off + len) ? 0x33 : 0x5A;
+                    if (m[i] != want) errors |= 8388608;
+                }
+            }
+        }
+    }    mini_heap_init(heap, sizeof heap);
     p = malloc(11);
     q = calloc(7, 4);
     if (!p || !q || mini_heap_bytes_used() == 0) errors |= 4194304;
