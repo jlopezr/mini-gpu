@@ -83,6 +83,21 @@ char *strncpy(char *dst, const char *src, size_t n) {
     return result;
 }
 
+char *strcpy(char *dst, const char *src) {
+    char *result = dst;
+    while ((*dst++ = *src++) != '\0') {
+    }
+    return result;
+}
+
+char *strcat(char *dst, const char *src) {
+    char *end = dst;
+    while (*end) ++end;
+    while ((*end++ = *src++) != '\0') {
+    }
+    return dst;
+}
+
 char *strrchr(const char *s, int c) {
     const char *result = 0;
     char needle = (char)c;

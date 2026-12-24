@@ -48,11 +48,6 @@ static char cwd[PATH_SIZE];
 #define SYSID_MEM_SIZE (*(volatile unsigned *)0x80000014u)
 #define ENV_MIN_MEMORY 0x02000000u  /* el bloque solo existe con 32 MiB de RAM */
 
-/* El runtime no trae strcpy. */
-static void copy(char *out, const char *text) {
-    memcpy(out, text, strlen(text) + 1u);
-}
-
 static void init(void) {
     volatile unsigned *env;
     unsigned memory;
@@ -72,9 +67,9 @@ static void init(void) {
             env[0] = 0u;            /* se consume: el siguiente programa no lo hereda por error */
         }
     }
-    copy(mounts[0].point, "/sd");
+    strcpy(mounts[0].point, "/sd");
     mounts[0].volume = &vfs_sd;
-    copy(mounts[1].point, "/pc");
+    strcpy(mounts[1].point, "/pc");
     mounts[1].volume = &vfs_pc;
 }
 
@@ -89,12 +84,12 @@ static int absolute(char *out, const char *path, unsigned room) {
 
     if (path[0] == '/') {
         if (strlen(path) >= PATH_SIZE) return -1;
-        copy(joined, path);
+        strcpy(joined, path);
     } else {
         if (strlen(cwd) + 1u + strlen(path) >= PATH_SIZE) return -1;
-        copy(joined, cwd);
+        strcpy(joined, cwd);
         joined[strlen(cwd)] = '/';
-        copy(joined + strlen(cwd) + 1u, path);
+        strcpy(joined + strlen(cwd) + 1u, path);
     }
     out[0] = '\0';
     p = joined;
@@ -164,8 +159,8 @@ static struct FsVolume *resolve(const char *path, char *out, unsigned room) {
     }
     rest = path + strlen(mount->point);
     if (strlen(mount->sub) + strlen(rest) >= room) return 0;
-    copy(out, mount->sub);
-    copy(out + strlen(out), rest);
+    strcpy(out, mount->sub);
+    strcpy(out + strlen(out), rest);
     return mount->volume;
 }
 
@@ -182,8 +177,8 @@ int fs_mount(const char *point, const char *target) {
     volume = resolve(path, inside, sizeof inside);
     mount = free_mount(where);
     if (!volume || !mount) return -1;
-    copy(mount->point, where);
-    copy(mount->sub, inside);
+    strcpy(mount->point, where);
+    strcpy(mount->sub, inside);
     mount->volume = volume;
     return 0;
 }
@@ -314,7 +309,7 @@ int chdir(const char *name) {
         if (!dir) return -1;
         closedir(dir);
     }
-    copy(cwd, full);
+    strcpy(cwd, full);
     return 0;
 }
 
@@ -324,8 +319,8 @@ char *getcwd(char *buffer, size_t size) {
     init();
     length = cwd[0] == '\0' ? 1u : strlen(cwd);
     if (!buffer || size <= length) return 0;
-    if (cwd[0] == '\0') copy(buffer, "/");
-    else copy(buffer, cwd);
+    if (cwd[0] == '\0') strcpy(buffer, "/");
+    else strcpy(buffer, cwd);
     return buffer;
 }
 
