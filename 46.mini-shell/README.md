@@ -59,6 +59,7 @@ una segunda lista, que empieza en la carpeta del panel izquierdo, y vuelve.
 | Backspace | subir (deja seleccionada la carpeta de la que vienes) |
 | F3 | vista previa / dos listas |
 | Tab | cambiar de panel (con dos listas) |
+| / | buscar por el nombre: cada letra salta al primer fichero que empieza así (si no, que lo contiene); Enter abre, Esc vuelve, Backspace borra una letra |
 | F5 | recargar el panel activo (en la raíz, volver a buscar el PC) |
 | F1 / F10 | About / salir |
 
@@ -140,7 +141,7 @@ placa.
   están ocultos (salvo `..`).
 - Si en la raíz no hay `pc`, el shell vuelve a preguntar si hay PC cada 4 s (`PC_PROBE_MS`),
   sin F5. Cada pregunta sin PC bloquea ~0,5 s.
-- Los programas de 1 MiB o más (`MS_PROGRESS_MIN`) muestran `NOMBRE [####....] NN%` en la
+- Los programas de 64 KB o más (`MS_PROGRESS_MIN`) muestran `NOMBRE [####....] NN%` en la
   barra de estado mientras se cargan. La barra debe caber en ~36 caracteres.
 
 ## Directorio actual

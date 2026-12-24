@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include "ms_exec.h"
+#include <mmio.h>
 
 #define SLED_BYTES   8192u
 #define SLED_ADDRESS 0x01EFE000u            /* 8 KB aligned, just below the shell */
@@ -140,5 +141,9 @@ int ms_exec(const char *path, const char **error)
      * main(argc, argv), and with a void call they would hold whatever the shell had in them (a program that
      * walks argv[] then reads a wild pointer: STUNTS.APP stopped with a memory-access error). */
     ((void (*)(int, const char **))0)(0, 0);
+    /* The program may leave peripherals running: Doom's HDMI audio DMA keeps reading its SDRAM ring if the
+     * program leaves through exit() without S_Shutdown. Put the audio engine back to idle before the shell
+     * takes over again. */
+    *(volatile unsigned *)MMIO_AUDIO_CTRL_ADDR = 0u;
     return 0;
 }

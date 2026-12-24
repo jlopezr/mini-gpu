@@ -53,6 +53,7 @@
 #define CMD_VIEW    107
 #define CMD_HIDDEN  108
 #define PC_PROBE_MS 4000ul   /* how often the root looks again for a PC */
+#define FIND_CAP    16       /* characters of the name typed after "/" (and the end mark) */
 
 /* Norton-style: light cyan on blue, and the cursor black on cyan. */
 #define PANEL_ATTR   TUI_ATTR(TUI_LIGHTCYAN, TUI_BLUE)
@@ -115,6 +116,12 @@ typedef struct App {
 
     char status[STATUS_CAP];
     const char *notice;         /* a message that stays in the status bar until the next event */
+
+    int search;                 /* "/" was pressed: the keys type a name to find in the list */
+    char find[FIND_CAP];
+    int find_len;
+    int find_hit;               /* some row matches what is typed (or nothing is typed yet) */
+    int find_origin;            /* the row that was selected when the search began (Escape goes back) */
 } App;
 
 /*
@@ -952,6 +959,16 @@ static void status_update(App *app)
     const MsEntry *e;
     int v;
 
+    if (app->search) {
+        text[0] = '\0';
+        append(text, STATUS_CAP, "Find: ");
+        append(text, STATUS_CAP, app->find);
+        append(text, STATUS_CAP, "_");
+        if (!app->find_hit)
+            append(text, STATUS_CAP, "  (no match)");
+        status_set(app, text);
+        return;
+    }
     if (app->notice != 0) {
         status_set(app, app->notice);
         return;
@@ -989,6 +1006,115 @@ static void status_update(App *app)
         }
     }
     status_set(app, text);
+}
+
+/*
+ * ------------------------------------------------------------
+ * Find by name: "/" and then the letters of the name
+ * ------------------------------------------------------------
+ */
+
+static int lower_char(int c)
+{
+    return (c >= 'A' && c <= 'Z') ? c + ('a' - 'A') : c;
+}
+
+/* Does `name` start with the query (anywhere == 0) or contain it (anywhere == 1)? Case does not matter. */
+static int name_matches(const char *name, const char *query, int len, int anywhere)
+{
+    int i;
+    int j;
+
+    for (i = 0; name[i] != '\0'; ++i) {
+        for (j = 0; j < len; ++j) {
+            if (name[i + j] == '\0' || lower_char(name[i + j]) != lower_char(query[j]))
+                break;
+        }
+        if (j == len)
+            return 1;
+        if (!anywhere)
+            break;
+    }
+    return 0;
+}
+
+/* The first row from `from` on (going round) whose name starts with the query; if there is none, the
+ * first that contains it. -1 when nothing matches. ".." never does. */
+static int panel_find(const Panel *p, const char *query, int len, int from)
+{
+    int n = p->count + p->has_up;
+    int pass;
+    int k;
+    int v;
+    const MsEntry *e;
+
+    if (n <= 0 || len <= 0)
+        return -1;
+    if (from < 0 || from >= n)
+        from = 0;
+    for (pass = 0; pass < 2; ++pass) {
+        for (k = 0; k < n; ++k) {
+            v = (from + k) % n;
+            e = panel_entry(p, v);
+            if (e != 0 && name_matches(e->name, query, len, pass))
+                return v;
+        }
+    }
+    return -1;
+}
+
+/* Moves the selection to the first match, from the current row (so a longer query that still fits the
+ * row you are on does not jump away). */
+static void search_apply(App *app)
+{
+    Panel *p = active_panel(app);
+    int v = panel_find(p, app->find, app->find_len, tui_listbox_get_selected(&p->list));
+
+    if (v >= 0)
+        tui_listbox_set_selected(&p->list, v);
+    app->find_hit = v >= 0 || app->find_len == 0;
+}
+
+static void search_begin(App *app)
+{
+    app->search = 1;
+    app->find[0] = '\0';
+    app->find_len = 0;
+    app->find_hit = 1;
+    app->find_origin = tui_listbox_get_selected(&active_panel(app)->list);
+}
+
+/* A key while the search is on. Returns 1 if it was used up. Returns 0 when it ends the search and has to
+ * go on to the list: Enter opens the row that was found, and the arrows, Tab or F-keys do what they always do. */
+static int search_key(App *app, int key)
+{
+    Panel *p = active_panel(app);
+
+    if (key == TUI_KEY_ESCAPE) {
+        tui_listbox_set_selected(&p->list, app->find_origin);
+        app->search = 0;
+        return 1;
+    }
+    if (key == TUI_KEY_BACKSPACE) {
+        if (app->find_len > 0) {
+            app->find[--app->find_len] = '\0';
+            tui_listbox_set_selected(&p->list, app->find_origin);
+            search_apply(app);
+        } else {
+            app->search = 0;
+        }
+        return 1;
+    }
+    if (key >= 32 && key < 0x100) {
+        if (app->find_len < FIND_CAP - 2) {
+            app->find[app->find_len++] = (char)key;
+            app->find[app->find_len] = '\0';
+            search_apply(app);
+        }
+        return 1;
+    }
+    app->search = 0;
+    return 0;
 }
 
 /*
@@ -1235,10 +1361,11 @@ static void build_screen(App *app)
     tui_add(&app->about_window.control, &app->about_ok.control);
 }
 
-/* Where ms_exec reports how much of a big program is loaded: a bar in the status line.
- * Only for programs of MS_PROGRESS_MIN bytes or more; the small ones start without it. */
+/* Where ms_exec reports how much of a program is loaded: a bar in the status line.
+ * Only for programs of MS_PROGRESS_MIN bytes or more; the tiny ones start without it (the bar would
+ * flash 0% and 100% at once). 64 KB is also the step of the updates (ms_exec_mini.c). */
 #ifndef MS_PROGRESS_MIN
-#define MS_PROGRESS_MIN (1024u * 1024u)
+#define MS_PROGRESS_MIN (64u * 1024u)
 #endif
 static App *progress_app;
 
@@ -1277,6 +1404,7 @@ int main(void)
     static App app;
     TuiEvent event;
     TuiControl *focus;
+    int in_list;
     unsigned long last_probe;
 
     if (!tui_init())
@@ -1330,7 +1458,20 @@ int main(void)
         app.notice = 0;
 
         focus = tui_desktop_get_focus(&app.desktop);
-        if (event.type == TUI_EV_KEY &&
+        in_list = focus == &app.left.list.control || focus == &app.right.list.control;
+        if (app.search &&
+            (event.type != TUI_EV_KEY || app.desktop.capture != 0 || !in_list))
+            app.search = 0;                /* a click, a menu or another window ends the search */
+
+        if (app.search && search_key(&app, event.key)) {
+            /* the key was used up by the search */
+        } else if (event.type == TUI_EV_KEY &&
+            event.key == '/' &&
+            app.desktop.capture == 0 &&
+            in_list &&
+            !app.about_open) {
+            search_begin(&app);
+        } else if (event.type == TUI_EV_KEY &&
             event.key == TUI_KEY_ESCAPE &&
             app.about_open) {
             about_close(&app);
