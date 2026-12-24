@@ -15,6 +15,9 @@ static uint32_t audio_log2_frames(uint32_t frames) {
 int audio_ring_init(audio_ring_t *ring, int16_t *samples, uint32_t frames) {
     uint32_t log2 = audio_log2_frames(frames);
     if (log2 < 4 || log2 > 20 || !(REG(SYSTEM_DEVICES) & DEV_AUDIO)) return 0;
+    /* El DMA lee el ring en rafagas de 16 bytes: con una base que no lo sea no recibe nunca la primera
+     * lectura, el cursor de lectura se queda en 0 y al parar el consumidor se atasca el camino a la SDRAM. */
+    if (((uint32_t)samples & 15u) != 0u) return 0;
     ring->samples = samples;
     ring->frames = frames;
     ring->read_index = 0;

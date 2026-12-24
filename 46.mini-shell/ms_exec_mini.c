@@ -45,6 +45,10 @@ void ms_exec_forget(void)
 {
     if (SYSID_MEM_SIZE >= MIN_MEMORY)
         *(volatile unsigned *)ENV_ADDRESS = 0u;
+    /* A program that ends with exit() comes back through crt0 to the shell's byte 0, not to the call site in
+     * ms_exec_run, so the stop after the call never runs for it. The shell starts here every time, so make sure
+     * no program leaves the HDMI audio DMA running over a ring that is no longer its own. */
+    *(volatile unsigned *)MMIO_AUDIO_CTRL_ADDR = 0u;
 }
 
 /* The folder of `path`: "/pc/games/doom/DOOM.APP" -> "/pc/games/doom"; "/X.APP" -> "/". */
