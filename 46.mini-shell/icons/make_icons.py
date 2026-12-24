@@ -279,6 +279,66 @@ def axelf():
         c.rect(x, 24 - h, x + 1, 24, LIME if h < 3 else AQUA)
     return c
 
+def ellipse(c, cx, cy, rx, ry, color):
+    for y in range(cy - ry, cy + ry + 1):
+        for x in range(cx - rx, cx + rx + 1):
+            if ((x - cx) / (rx + 0.5)) ** 2 + ((y - cy) / (ry + 0.5)) ** 2 <= 1:
+                c.set(x, y, color)
+
+
+def doom():
+    """A skull with red eyes on black, over flames."""
+    c = Canvas()
+    c.rect(1, 1, 30, 30, BLACK)
+    c.frame(1, 1, 30, 30, MAROON)
+    ellipse(c, 16, 12, 10, 9, WHITE)                  # cranium
+    ellipse(c, 19, 14, 7, 6, SILVER)                  # shade on the right
+    ellipse(c, 14, 11, 7, 6, WHITE)
+    c.rect(10, 18, 22, 24, WHITE)                     # cheeks and jaw
+    c.rect(22, 18, 22, 24, SILVER)
+    c.rect(11, 25, 21, 25, SILVER)
+    ellipse(c, 12, 13, 3, 3, BLACK)                   # eye sockets
+    ellipse(c, 20, 13, 3, 3, BLACK)
+    c.rect(12, 13, 13, 14, RED)                       # the eyes
+    c.rect(20, 13, 21, 14, RED)
+    for x, y in ((16, 17), (15, 18), (16, 18), (17, 18), (15, 19), (17, 19)):
+        c.set(x, y, BLACK)                            # nose
+    c.rect(11, 22, 21, 22, BLACK)                     # mouth and teeth
+    for x in range(12, 21, 2):
+        c.rect(x, 22, x, 25, BLACK)
+    for n, x in enumerate(range(3, 29, 2)):           # flames along the bottom
+        h = 2 + (n * 5 % 4)
+        c.rect(x, 30 - h, x + 1, 29, RED)
+        c.rect(x, 30 - h // 2, x + 1, 29, YELLOW)
+    return c
+
+
+def stunts():
+    """A red car jumping a ramp, with a road below and speed lines."""
+    c = Canvas()
+    c.rect(1, 1, 30, 30, AQUA)
+    c.frame(1, 1, 30, 30, BLACK)
+    c.rect(2, 26, 29, 29, GRAY)                       # road
+    for x in range(3, 28, 6):
+        c.rect(x, 28, x + 2, 28, YELLOW)
+    for dy in range(7):                               # ramp on the left, rising to the right
+        c.rect(2, 25 - dy, 2 + (dy + 1) * 2, 25 - dy, SILVER)
+    c.rect(2, 26, 17, 26, BLACK)
+    for y in (9, 12, 15):                             # speed lines
+        c.rect(3, y, 8, y, WHITE)
+    c.rect(9, 15, 28, 21, RED)                        # car body
+    c.rect(13, 10, 24, 15, RED)                       # cabin
+    c.rect(15, 11, 22, 14, WHITE)                     # windows
+    c.rect(18, 11, 19, 14, AQUA)
+    c.rect(9, 21, 28, 21, MAROON)
+    c.rect(26, 17, 28, 18, YELLOW)                    # headlight
+    c.rect(9, 17, 10, 18, FUCHSIA)                    # tail light
+    for wx in (14, 24):
+        ellipse(c, wx, 22, 3, 3, BLACK)
+        c.rect(wx, 22, wx + 1, 23, SILVER)
+    return c
+
+
 ICONS = [("FOLDER", folder), ("APP", application), ("SDCARD", sdcard),
          ("TEXT", document), ("GAME", game), ("CHIP", chip),
          ("PC", computer), ("APPS", apps_folder), ("DEMOS", demos_folder),
@@ -342,7 +402,7 @@ def main():
             f.write(data)
         out.append(c_array(name, data))
     # Icons of programs that the icon viewer does not show: only the .ICO file.
-    for name, draw in (("AXELF", axelf),):
+    for name, draw in (("AXELF", axelf), ("DOOM", doom), ("STUNTS", stunts)):
         c = draw()
         canvases.append(c)
         with open(os.path.join(HERE, name + ".ICO"), "wb") as f:
@@ -365,7 +425,9 @@ def main():
         f.write("\n".join(built))
 
     # A program has its icon in a hidden file next to it, ".NAME.ICO" for NAME.APP.
-    for name, folder_name, hidden in (("BASIC", "apps", ".BASIC.ICO"), ("AXELF", "demos", ".AXELF.ICO")):
+    for name, folder_name, hidden in (("BASIC", "apps", ".BASIC.ICO"), ("AXELF", "demos", ".AXELF.ICO"),
+                                      ("DOOM", "games/doom", ".DOOM.ICO"),
+                                      ("STUNTS", "games/stunts", ".STUNTS.ICO")):
         target = os.path.join(root, "pc", folder_name)
         os.makedirs(target, exist_ok=True)
         with open(os.path.join(target, hidden), "wb") as f:

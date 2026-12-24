@@ -136,6 +136,9 @@ int ms_exec(const char *path, const char **error)
         return -1;
     }
     ((void (*)(void))SLED_ADDRESS)();        /* replaces the cached instructions */
-    ((void (*)(void))0)();                   /* the program; crt0 brings us back */
+    /* The program; crt0 brings us back. It gets argc = 0 and argv = NULL: crt0 passes R1 and R2 straight to
+     * main(argc, argv), and with a void call they would hold whatever the shell had in them (a program that
+     * walks argv[] then reads a wild pointer: STUNTS.APP stopped with a memory-access error). */
+    ((void (*)(int, const char **))0)(0, 0);
     return 0;
 }
