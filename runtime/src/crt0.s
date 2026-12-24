@@ -18,7 +18,9 @@
 ; Con `-D CRT_NO_SHELL_RETURN` un programa no lleva esa comprobacion y siempre para: el prototipo 6
 ; (32 KiB y sin bloque SYSID) la necesita.
     .once
+    .ifndef CRT_STACK_CUSTOM                ; `mini-cc --stack N` define CRT_STACK_SIZE antes de incluir crt0
     .equ CRT_STACK_SIZE, 8192
+    .endif
     .equ SHELL_BASE, 0x01F00000
     .equ SHELL_MAGIC_1, 0x494E494D          ; "MINI"
     .equ SHELL_MAGIC_2, 0x4548532D          ; "-SHE" (sigue "LL")
@@ -57,4 +59,4 @@ __mini_exit:
 _crt_halt:
     HALT
     .bss
-    .comm __stack, 8192             ; el tamano de .comm no admite .equ: igual que arriba
+    .comm __stack, CRT_STACK_SIZE

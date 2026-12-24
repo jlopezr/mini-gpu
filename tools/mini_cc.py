@@ -214,10 +214,13 @@ def build(program: Path, output: Path | None = None, board: bool = False,
           outdir: Path | None = None, includes: tuple[Path, ...] = (),
           data: tuple[tuple[str, Path], ...] = (), sources: tuple[Path, ...] = (),
           defines: tuple[str, ...] = (), fp32: bool = False,
-          far_calls: bool = False, opt_stats: bool = False, base: int = 0) -> Path:
+          far_calls: bool = False, opt_stats: bool = False, base: int = 0, stack: int = 0) -> Path:
     """`data`: (etiqueta, fichero) de cada binario que se pega tras el codigo. `program` da el nombre a la
     imagen y suele llevar `main`. `sources`: el resto de ficheros, en orden: los .c se compilan y optimizan
-    juntos, los demas (.s, .asm, .inc) se incluyen sin tocar tras el codigo. Con algun .c se pone el arranque."""
+    juntos, los demas (.s, .asm, .inc) se incluyen sin tocar tras el codigo. Con algun .c se pone el arranque.
+    `stack`: bytes de pila (multiplo de 4); 0 deja el `CRT_STACK_SIZE` de crt0.s (8 KiB)."""
+    if stack and (stack < 0 or stack % 4):
+        raise BuildError(f"--stack debe ser un multiplo de 4 positivo, no {stack}")
     program = program.resolve()
     outdir = (outdir or DEFAULT_OUTDIR).resolve()
     outdir.mkdir(parents=True, exist_ok=True)
@@ -251,6 +254,8 @@ def build(program: Path, output: Path | None = None, board: bool = False,
     wrapper.write_text(
         "; generado por mini-cc\n" + (".define BOARD\n" if board else "")
         + "".join(f".define {name}\n" for name in defines if name.isidentifier())   # los -D sin valor tambien valen para .ifdef
+        # La pila la reserva crt0.s con CRT_STACK_SIZE; si ya viene definida, crt0.s no pone la suya.
+        + (f".define CRT_STACK_CUSTOM\n.equ CRT_STACK_SIZE, {stack}\n" if stack else "")
         + "".join(f'.include "{path.as_posix()}"\n' for path in (*startup, *compiled, *by_hand)) + blobs,
         encoding="utf-8")
     image = assemble_bytes(wrapper.read_text(encoding="utf-8"), wrapper.parent, wrapper.name,
@@ -289,7 +294,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fp32", action="store_true",
                         help="float con FADD/FSUB/FMUL/FDIV (capability fp32, solo la 38) en vez de softfloat")
     parser.add_argument("--far-calls", action="store_true",
-                        help="convierte llamadas directas en LI+JALR para imágenes mayores de 128 KiB")
+                        help="fuerza LI+JALR en todas las llamadas directas; normalmente innecesario, "
+                             "porque el ensamblador alarga solo los JAL fuera de ±128 KiB "
+                             "(salvo en modo reubicable, donde no relaja)")
+    parser.add_argument("--stack", type=lambda text: int(text, 0), default=0, metavar="BYTES",
+                        help="tamano de la pila (multiplo de 4); por defecto 8192. La pila va en el .bss del "
+                             "programa, que se carga con el resto: cada KiB mas son 1 KiB mas de imagen")
     parser.add_argument("--opt-stats", action="store_true",
                         help="muestra las instrucciones que añade o elimina cada pase de mini-opt")
     parser.add_argument("--base", type=lambda text: int(text, 0), default=0, metavar="DIRECCION",
@@ -303,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
     board = args.prototype is not None
     try:
         out = build(args.program, args.output, board, args.output_dir, tuple(args.includes), tuple(args.data),
-                    tuple(args.sources), tuple(args.defines), args.fp32, args.far_calls, args.opt_stats, args.base)
+                    tuple(args.sources), tuple(args.defines), args.fp32, args.far_calls, args.opt_stats, args.base, args.stack)
     except BuildError as error:
         print(error, file=sys.stderr)
         return 1
