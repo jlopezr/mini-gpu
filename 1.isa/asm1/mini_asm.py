@@ -952,26 +952,33 @@ def layout_pass(source: str,
                 defines: frozenset[str] = frozenset(),
                 ) -> tuple[list[SourceLine], dict[str, int], int,
                            dict[str, int], Layout]:
-    """Pasada 1 con relajación de `LI Rd, etiqueta`.
+    """Pasada 1 con relajación de `LI Rd, etiqueta` y de `JAL Rd, etiqueta`.
 
     El tamaño de ese `LI` depende de la dirección de la etiqueta, y la
     dirección depende de los tamaños. Se resuelve por punto fijo: se parte de
     que todos caben en una palabra, se coloca todo, y los que no caben en 16
     bits se alargan a dos; se repite hasta que no cambie ninguno.
 
-    Termina, y en el mínimo, porque alargar un `LI` solo empuja las
+    Un `JAL` empieza en una palabra y se alarga a `LI` + `JALR` si su destino
+    queda fuera del alcance del desplazamiento (ver `grow_far_calls`); ese `LI`
+    se relaja a su vez como cualquier otro.
+
+    Termina, y en el mínimo, porque alargar una instrucción solo empuja las
     direcciones hacia arriba (el relleno de `.align` también es monótono en la
-    posición): uno que no cabe ya no puede volver a caber.
+    posición) y no acerca ningún destino: uno que no cabe ya no puede volver a
+    caber.
     """
     shrunk: set[int] | None = None      # None: todos los candidatos, primera vez
+    call_sizes: dict[int, int] = {}     # `JAL` (por orden de aparicion) que no miden 4 bytes
     while True:
-        lines, labels, image_size, equates, info, candidates = _layout_once(
-            source, base_dir, origin, include_dirs, defines, shrunk)
+        lines, labels, image_size, equates, info, candidates, calls = _layout_once(
+            source, base_dir, origin, include_dirs, defines, shrunk, call_sizes)
         actual = set(range(len(candidates))) if shrunk is None else shrunk
         keep = {i for i in actual if li_label_fits(candidates[i], labels)}
-        if keep == actual:
+        grown = grow_far_calls(calls, labels, info, call_sizes)
+        if keep == actual and grown == call_sizes:
             return lines, labels, image_size, equates, info
-        shrunk = keep
+        shrunk, call_sizes = keep, grown
 
 
 def li_label_fits(operand: str, labels: dict[str, int]) -> bool:
@@ -989,17 +996,69 @@ def li_label_fits(operand: str, labels: dict[str, int]) -> bool:
     return LI_SHORT_MIN <= value <= LI_SHORT_MAX
 
 
+def jal_target(text: str) -> str | None:
+    """El destino de `JAL Rd, destino`, o None si la línea es otra cosa."""
+    parts = text.split(None, 1)
+    if parts[0].upper() != "JAL" or len(parts) < 2:
+        return None
+    ops = split_operands(parts[1])
+    return ops[1] if len(ops) == 2 else None
+
+
+# Una llamada lejana es `LI scratch, destino` + `JALR rd, scratch, 0`: 8 bytes si el `LI`
+# cabe en una palabra, 12 si no. Es lo que hace `mini-cc --far-calls` con todas las llamadas.
+FAR_CALL_BYTES = (8, 12)
+JAL_OFFSET_BITS = 16
+
+
+def far_call_scratch(link: int) -> str:
+    """El temporal que lleva la dirección: R15, o R14 si el enlace es R15. Ambos
+    son caller-saved (abi.md §2.1), así que en una llamada no guardan nada vivo."""
+    return "R14" if link == 15 else "R15"
+
+
+def grow_far_calls(calls: list[tuple[str, int, str]], labels: dict[str, int],
+                   info: Layout, current: dict[int, int]) -> dict[int, int]:
+    """Los `JAL` cuyo destino no cabe en el desplazamiento pasan a llamada lejana.
+
+    `calls`: (sección, desplazamiento, destino) de cada `JAL`, por orden de
+    aparición. `current`: tamaño de los que ya son lejanos. Nunca se encoge uno:
+    la distancia solo puede crecer. Un destino sin resolver o sin alinear se
+    deja como estaba: el error, si lo hay, sale en la pasada 2.
+    """
+    low, high = -(1 << (JAL_OFFSET_BITS - 1)), 1 << (JAL_OFFSET_BITS - 1)
+    grown = dict(current)
+    for index, (section, offset, target) in enumerate(calls):
+        try:
+            value = resolve_target(target, labels)
+        except AsmError:
+            continue
+        delta = value - (info.section_base[section] + offset + 4)
+        if delta % 4:
+            continue
+        if index not in grown and low <= delta // 4 < high:
+            continue
+        size = FAR_CALL_BYTES[0 if LI_SHORT_MIN <= value <= LI_SHORT_MAX else 1]
+        grown[index] = max(grown.get(index, 0), size)
+    return grown
+
+
 def _layout_once(source: str,
                  base_dir: Path | None,
                  origin: str,
                  include_dirs: tuple[Path, ...],
                  defines: frozenset[str],
                  shrunk: set[int] | None,
+                 call_sizes: dict[int, int],
                  ) -> tuple[list[SourceLine], dict[str, int], int,
-                            dict[str, int], Layout, list[str]]:
+                            dict[str, int], Layout, list[str],
+                            list[tuple[str, int, str]]]:
     """Una colocación completa. `shrunk` son los `LI` con etiqueta (numerados
     por orden de aparición) que miden 4 bytes; `None` es «todos». Devuelve
-    además el operando de cada uno, para que `layout_pass` compruebe si cabe."""
+    además el operando de cada uno, para que `layout_pass` compruebe si cabe.
+    `call_sizes` da los bytes de los `JAL` que ya son llamadas lejanas (4 el
+    resto); se devuelve donde está cada `JAL` para que `layout_pass` los mida."""
+    calls: list[tuple[str, int, str]] = []
     candidates: list[str] = []
     comm_sizes: dict[str, int] = {}
     label_offsets: dict[str, tuple[str, int]] = {}
@@ -1132,8 +1191,17 @@ def _layout_once(source: str,
                             f"label duplicado: {name} "
                             f"(ya definido en {label_origins[name]})"
                         )
-                    size = parse_int(ops[1])
-                    alignment = parse_int(ops[2]) if len(ops) == 3 else 4
+                    # Tamano y alineacion admiten un entero o una constante
+                    # `.equ` ya definida (igual que el valor de otra `.equ`):
+                    # asi la pila de crt0.s sale de un solo `CRT_STACK_SIZE`.
+                    try:
+                        size = resolve_target(ops[1], equates)
+                        alignment = resolve_target(ops[2], equates) if len(ops) == 3 else 4
+                    except AsmError:
+                        raise AsmError(
+                            f".comm: tamano o alineacion no resoluble: {operand_text} "
+                            f"(solo admite enteros y constantes .equ ya definidas)"
+                        ) from None
                     if size < 0:
                         raise AsmError(".comm no puede tener tamano negativo")
                     offsets[".bss"] = align_to(offsets[".bss"], alignment)
@@ -1157,6 +1225,9 @@ def _layout_once(source: str,
                 candidates.append(split_operands(text.split(None, 1)[1])[1])
                 if shrunk is None or index in shrunk:
                     size = 4
+            elif (call := jal_target(text)) is not None:
+                size = call_sizes.get(len(calls), size)
+                calls.append((section, offsets[section], call))
             lines.append(SourceLine(number, text, offsets[section], section,
                                     origin, size))
             offsets[section] += size
@@ -1193,7 +1264,7 @@ def _layout_once(source: str,
         section_base=bases,
         section_size=dict(offsets),
     )
-    return laid_out_lines, labels, image_size, equates, info, candidates
+    return laid_out_lines, labels, image_size, equates, info, candidates, calls
 
 
 # ---------------------------------------------------------------------------
@@ -1463,6 +1534,18 @@ def assemble_text(line: SourceLine, labels: dict[str, int]) -> bytes:
             encode_i(OPCODES["ORI"], rd, rd, lo),
         ]
         return b"".join(word.to_bytes(4, "little") for word in words)
+
+    if mnemonic == "JAL" and line.size > 4:
+        # Llamada lejana, la que decidio la pasada 1 (`grow_far_calls`): la
+        # direccion en un temporal y un JALR. El `LI` mide lo que sobra.
+        if len(ops) != 2:
+            raise AsmError("JAL requiere: Rd, label")
+        scratch = far_call_scratch(parse_reg(ops[0]))
+        load = SourceLine(line.number, f"LI {scratch}, {ops[1]}", line.pc,
+                          line.section, line.origin, line.size - 4)
+        jump = SourceLine(line.number, f"JALR {ops[0]}, {scratch}, 0",
+                          line.pc + line.size - 4, line.section, line.origin, 4)
+        return assemble_text(load, labels) + assemble_text(jump, labels)
 
     word = assemble_instruction(line, labels)
     return word.to_bytes(4, "little")

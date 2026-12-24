@@ -288,6 +288,96 @@ class IncludeAndMetadataTest(unittest.TestCase):
         self.assertEqual(result.symbols["helper"].binding, "global")
 
 
+class CommSizeFromEquTest(unittest.TestCase):
+    """`.comm` acepta como tamano y alineacion un entero o una `.equ` ya
+    definida: asi la pila de crt0.s sale de un solo `CRT_STACK_SIZE`."""
+
+    BODY = "start:\n    HALT\n.bss\n.comm a, {size}\n.comm b, 4, {align}\n"
+
+    def labels(self, source: str) -> dict[str, int]:
+        return new_asm.first_pass(source)[1]
+
+    def test_size_and_alignment_from_equates_match_literals(self):
+        literal = self.labels(self.BODY.format(size=12, align=8))
+        with_equ = self.labels(".equ STACK, 12\n.equ ALIGN8, 8\n"
+                               + self.BODY.format(size="STACK", align="ALIGN8"))
+        self.assertEqual((with_equ["a"], with_equ["b"]), (literal["a"], literal["b"]))
+        # Con otra alineacion `b` cae en otro sitio: la constante se usa de verdad.
+        other = self.labels(".equ STACK, 12\n.equ ALIGN32, 32\n"
+                            + self.BODY.format(size="STACK", align="ALIGN32"))
+        self.assertNotEqual(other["b"], with_equ["b"])
+
+    def test_size_can_be_an_expression_of_equates(self):
+        literal = self.labels(self.BODY.format(size=12, align=4))
+        with_equ = self.labels(".equ BASE, 8\n" + self.BODY.format(size="BASE+4", align=4))
+        self.assertEqual(with_equ["b"], literal["b"])
+
+    def test_unknown_constant_is_an_error(self):
+        with self.assertRaisesRegex(new_asm.AsmError, "no resoluble"):
+            self.labels(".bss\n.comm a, NOPE\n")
+
+    def test_equate_defined_after_the_comm_is_an_error(self):
+        with self.assertRaisesRegex(new_asm.AsmError, "no resoluble"):
+            self.labels(".bss\n.comm a, LATER\n.equ LATER, 4\n")
+
+
+class CallRelaxationTest(unittest.TestCase):
+    """`JAL` se alarga a `LI` + `JALR` solo si su destino no cabe en el
+    desplazamiento (16 bits con signo, en palabras: +-128 KiB)."""
+
+    FAR = 200000
+
+    def assemble(self, source: str) -> bytes:
+        return new_asm.assemble_bytes(source)
+
+    def test_una_llamada_cercana_sigue_midiendo_una_palabra(self):
+        near = "start:\n    JAL R31, f\n    HALT\n.space 1000\nf:\n    RET\n"
+        self.assertEqual(len(self.assemble(near)), 4 + 4 + 1000 + 4)
+
+    def test_una_llamada_lejana_es_igual_que_li_mas_jalr_a_mano(self):
+        auto = f"start:\n    JAL R31, f\n    HALT\n.space {self.FAR}\nf:\n    RET\n"
+        manual = (f"start:\n    LI R15, f\n    JALR R31, R15, 0\n    HALT\n"
+                  f".space {self.FAR}\nf:\n    RET\n")
+        self.assertEqual(self.assemble(auto), self.assemble(manual))
+
+    def test_hacia_atras_con_destino_bajo_el_li_cabe_en_una_palabra(self):
+        # `start` vale 0: el LI mide una palabra y la llamada, 8 bytes en total.
+        auto = (f"start:\n    HALT\n.space {self.FAR}\nf:\n    JAL R31, start\n    RET\n")
+        manual = (f"start:\n    HALT\n.space {self.FAR}\nf:\n    LI R15, start\n"
+                  f"    JALR R31, R15, 0\n    RET\n")
+        self.assertEqual(self.assemble(auto), self.assemble(manual))
+
+    def test_con_enlace_r15_el_temporal_es_r14(self):
+        auto = f"start:\n    JAL R15, f\n    HALT\n.space {self.FAR}\nf:\n    RET\n"
+        manual = (f"start:\n    LI R14, f\n    JALR R15, R14, 0\n    HALT\n"
+                  f".space {self.FAR}\nf:\n    RET\n")
+        self.assertEqual(self.assemble(auto), self.assemble(manual))
+
+    def test_las_etiquetas_se_desplazan_lo_que_crece_la_llamada(self):
+        auto = f"start:\n    JAL R31, f\nafter:\n    HALT\n.space {self.FAR}\nf:\n    RET\n"
+        labels = new_asm.first_pass(auto)[1]
+        self.assertEqual(labels["after"] - labels["start"], 12)     # LI de dos palabras + JALR
+
+    def test_alargar_una_llamada_puede_sacar_a_otra_de_alcance(self):
+        # `jal2` cabe justo (32767 palabras) mientras `jal1`, que esta dentro de su
+        # recorrido, mide 4 bytes. Al alargarse `jal1` a 12 bytes, `jal2` deja de caber.
+        gap = 131064
+        auto = (f"jal2:\n    JAL R31, f2\njal1:\n    JAL R31, f1\n.space {gap}\nf2:\n"
+                f"    RET\n.space {self.FAR}\nf1:\n    RET\n")
+        manual = (f"    LI R15, f2\n    JALR R31, R15, 0\n    LI R15, f1\n    JALR R31, R15, 0\n"
+                  f".space {gap}\nf2:\n    RET\n.space {self.FAR}\nf1:\n    RET\n")
+        self.assertEqual(self.assemble(auto), self.assemble(manual))
+
+    def test_un_objeto_para_el_linker_no_alarga_llamadas(self):
+        far = f"start:\n    JAL R31, f\n    HALT\n.space {self.FAR}\nf:\n    RET\n"
+        with self.assertRaisesRegex(new_asm.AsmError, "fuera de rango"):
+            new_asm.assemble_program(far, relocatable=True)
+
+    def test_un_destino_sin_definir_sigue_dando_el_error_de_siempre(self):
+        with self.assertRaisesRegex(new_asm.AsmError, "etiqueta no definida"):
+            self.assemble("start:\n    JAL R31, nowhere\n")
+
+
 class ApiAndCliSurfaceTest(unittest.TestCase):
     def test_public_api_shapes(self):
         source = "label:\nNOP\n.word label\n"
