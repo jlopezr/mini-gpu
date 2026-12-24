@@ -1,0 +1,4 @@
+{
+  "alias": "exceptions-gpu",
+  "description": "La 48 (45 con excepciones precisas, interrupciones, timer y SD) con la GPU de 4 lanes de la 47 en el dominio de 25 MHz"
+}

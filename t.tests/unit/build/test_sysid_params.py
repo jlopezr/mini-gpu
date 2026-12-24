@@ -69,6 +69,7 @@ ESPERADO = {
     # Como la 45 + TIMER (bit 6) y controlador de interrupciones (bit 7).
     "47.fpga-cpu-gpu-pipelined-lanes4": (0x1E37, 0x7, 0x0200_0000),
     "48.fpga-cpu-exceptions": (0x3AF7, 0x7, 0x0200_0000),
+    "49.fpga-cpu-exceptions-gpu": (0x3EF7, 0x7, 0x0200_0000),
 }
 
 DEFINE = re.compile(r"^`define\s+(SYSID_\w+)\s+32'h([0-9A-Fa-f_]+)\s*$",
