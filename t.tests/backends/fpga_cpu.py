@@ -8,8 +8,8 @@ from pathlib import Path
 from . import board, frame_capture
 from .common import capabilities_of
 from .fpga_common import (
-    REPOSITORY as _REPOSITORY, MonitorBackend, build_versions, missing_reason,
-    region_reason, write_register as _write_register,
+    REPOSITORY as _REPOSITORY, MonitorBackend, architectural_size, build_versions,
+    missing_reason, region_reason, write_register as _write_register,
 )
 
 from tools.rtl_facts import (  # noqa: E402 (fpga_common ya puso REPOSITORY en sys.path)
@@ -158,6 +158,10 @@ def incompatibility(case: dict, version: str = DEFAULT_VERSION) -> str | None:
             or region_reason(case, VERSIONS, version, "fpga-cpu"))
 
 
+# Donde el mini-shell residente deja su firma (runtime/src/crt0.s, SHELL_BASE).
+SHELL_BASE = 0x01F00000
+
+
 class FpgaCpuBackend(MonitorBackend):
     """Carga, ejecuta e inspecciona un caso en la FPGA real."""
 
@@ -191,6 +195,16 @@ class FpgaCpuBackend(MonitorBackend):
                 return _read_register(client, address, has_word)
 
             client.reset_cpu()
+
+            # Un programa C (crt0.s) que termina salta al mini-shell si su firma esta en
+            # SHELL_BASE, y solo hace HALT si no esta. En la placa el shell sigue ahi
+            # entre casos, asi que el programa no llegaba a parar: la CPU acababa dentro
+            # del shell y el caso daba timeout (libc/string_test y math_test, que en el
+            # simulador pasan). El simulador no lo ve porque no tiene shell. Se borra la
+            # firma, que es lo que el crt0 mira; el shell hay que volver a cargarlo
+            # despues de una pasada de pruebas.
+            if architectural_size(self.monitor) >= SHELL_BASE + 12:
+                client.write_memory(SHELL_BASE + 4, bytes(8))
 
             # Las regiones que el caso va a volcar se ponen a CERO antes de
             # nada. El simulador construye su memoria con `bytearray(tamano)`,
