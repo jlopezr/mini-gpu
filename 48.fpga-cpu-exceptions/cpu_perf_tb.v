@@ -80,7 +80,7 @@ module cpu_perf_tb;
   always #5 clk = ~clk;
 
   cpu dut (
-      .clk(clk),
+      .irq(1'b0), .clk(clk),
       .reset(reset),
       .soft_reset(1'b0),
       .run_request(run_request),

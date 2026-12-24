@@ -63,6 +63,8 @@ BIT_SDRAM = 2
 BIT_EBR = 3
 BIT_SERIAL = 4
 BIT_VIDEO = 5
+BIT_TIMER = 6
+BIT_INTC = 7
 BIT_CPU = 9
 BIT_GPU = 10
 BIT_INPUT = 11
@@ -148,6 +150,10 @@ def devices_de(directorio: Path, capacidades: set[str]) -> int:
         bits |= 1 << BIT_SERIAL
     if "video" in capacidades:
         bits |= 1 << BIT_VIDEO
+    if "timer_device" in capacidades:
+        bits |= 1 << BIT_TIMER
+    if "intc_device" in capacidades:
+        bits |= 1 << BIT_INTC
     # `input_device` (el RTL tiene input_registers.v), NO `input`: esta ultima es
     # que el arnes sabe alimentar el dispositivo y solo la declaran los
     # simuladores. Ver el comentario de `input_device` en capabilities.json.

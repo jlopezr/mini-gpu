@@ -66,6 +66,8 @@ ESPERADO = {
     "44.fpga-cpu-gpu-pipelined-rop-audio": (0x1E37, 0x7, 0x0200_0000),
     # Como la 42 + SD (bit 13).
     "45.fpga-cpu-sd": (0x3A37, 0x7, 0x0200_0000),
+    # Como la 45 + TIMER (bit 6) y controlador de interrupciones (bit 7).
+    "48.fpga-cpu-exceptions": (0x3AF7, 0x7, 0x0200_0000),
 }
 
 DEFINE = re.compile(r"^`define\s+(SYSID_\w+)\s+32'h([0-9A-Fa-f_]+)\s*$",

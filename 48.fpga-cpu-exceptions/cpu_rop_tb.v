@@ -64,7 +64,7 @@ module cpu_rop_tb;
   always #5 clk = ~clk;
 
   cpu #(.ROP(1)) dut (
-      .clk(clk), .reset(reset), .soft_reset(1'b0),
+      .irq(1'b0), .clk(clk), .reset(reset), .soft_reset(1'b0),
       .run_request(run_request), .halt_request(1'b0), .step_request(1'b0),
       .halted(halted), .error(error), .error_code(error_code),
       .instruction_retired(instruction_retired),

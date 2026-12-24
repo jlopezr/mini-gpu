@@ -265,6 +265,8 @@ module top (
   // ROP (opcode 0x37, 1.isa/isa.md §7.5): cpu.v entrega las microoperaciones
   // a rop_frontend desde MEM; rop_core ejecuta los trabajos en el puerto 3.
   wire rop_valid, rop_ready, rop_clear, rop_bad_value, rop_error, rop_fence;
+  // Linea de interrupcion del controlador (intc_i) hacia la CPU.
+  wire intc_irq;
   wire rop_dcache_invalidate;
   wire [1:0] rop_uop;
   wire [3:0] rop_ia, rop_ib;
@@ -273,6 +275,7 @@ module top (
   // Alto mientras el bufer de combinacion de escrituras tenga algo sin volcar.
   wire wb_dirty;
   cpu #(.ROP(1)) cpu_i(
+      .irq(intc_irq),
       .clk(clk), .reset(reset),
       // RESET del monitor: solo la CPU. Las caches siguen y contestan lo que
       // ya aceptaron, que la CPU descarta (cpu.v, soft_reset).
@@ -1014,8 +1017,11 @@ module top (
   // Declaradas aqui porque el decodificador las usa antes que sd_spi_i.
   wire sd_select, sd_error;
   wire [31:0] sd_read_data;
+  wire timer_select, timer_error, intc_select, intc_error;
+  wire [31:0] timer_read_data, intc_read_data;
+  wire timer_event;
   mmio_decoder #(.FOLDER(`SYSID_FOLDER), .HAS_SERIAL(1), .HAS_INPUT(1),
-      .HAS_DMA(0), .HAS_AUDIO(1), .HAS_SD(1),
+      .HAS_DMA(0), .HAS_AUDIO(1), .HAS_SD(1), .HAS_TIMER(1), .HAS_INTC(1),
       // Dieciocho contadores en CPU PERFORMANCE: los ocho de siempre, los
       // cuatro del pipeline, los dos de la cache de datos, los dos de
       // MUL/DIV y los dos de video. Los mismos que `cpu_perf_counters` con
@@ -1037,11 +1043,43 @@ module top (
       .audio_select(audio_select), .audio_read_data(audio_read_data),
       .audio_error(audio_error),
       .sd_select(sd_select), .sd_read_data(sd_read_data), .sd_error(sd_error),
+      .timer_select(timer_select), .timer_read_data(timer_read_data),
+      .timer_error(timer_error),
+      .intc_select(intc_select), .intc_read_data(intc_read_data),
+      .intc_error(intc_error),
       .perf_select(mmio_perf_select), .perf_read_data(mmio_perf_read_data),
       .phase_select(mmio_phase_select), .phase_read_data(mmio_phase_read_data),
       .phase_error(mmio_phase_error),
       .read_data(mmio_read_data), .error(mmio_error));
 
+  // TIMER en 0x80300000 y controlador de interrupciones en 0x80400000
+  // (1.isa/excepciones-interrupciones.md §6). El TIMER cuenta ciclos de `clk`.
+  timer_mmio #(.CLK_HZ(CLK_FREQ_HZ)) timer_i(
+      .clk(clk), .reset(reset), .select(timer_select), .write(mmio_write),
+      .write_mask(mmio_write_mask), .address(mmio_address[15:0]),
+      .write_data(mmio_write_data), .read_data(timer_read_data),
+      .mmio_error(timer_error), .event_pulse(timer_event));
+
+  // Errores de los maestros de la malla que no son la CPU (§5.5): video, audio
+  // y ROP. Hasta ahora el video y el audio los ignoraban. Los dos primeros
+  // son respuestas con error en `clk`; el del ROP es un error pegajoso del
+  // frontal, del que se toma el flanco.
+  wire video_error_pulse = p2_rsp_valid && video_rsp_ready && p2_rsp_error;
+  wire audio_error_pulse = audio_rsp_valid && audio_rsp_ready && audio_rsp_error;
+  reg rop_error_q;
+  always @(posedge clk) rop_error_q <= reset ? 1'b0 : rop_error;
+  wire rop_error_pulse = rop_error && !rop_error_q;
+
+  // Fuentes de nivel (SERIAL_RX, INPUT, AUDIO_LOW): sin cablear todavia, a cero.
+  intc_mmio intc_i(
+      .clk(clk), .reset(reset), .select(intc_select), .write(mmio_write),
+      .write_mask(mmio_write_mask), .address(mmio_address[15:0]),
+      .write_data(mmio_write_data), .read_data(intc_read_data),
+      .mmio_error(intc_error),
+      .ev_timer(timer_event), .ev_vblank(fill_start && fill_first),
+      .master_error({rop_error_pulse, audio_error_pulse, video_error_pulse}),
+      .lvl_serial_rx(1'b0), .lvl_input(1'b0), .lvl_audio_low(1'b0),
+      .irq(intc_irq));
   // Tarjeta microSD en 0x80800000 (sd_spi.v). EXPERIMENTAL.
   wire sd_mosi, sd_csn;
   sd_spi sd_spi_i(

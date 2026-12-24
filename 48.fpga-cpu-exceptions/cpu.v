@@ -78,6 +78,9 @@ module cpu #(
     input run_request,
     input halt_request,
     input step_request,
+    // Linea de interrupcion del controlador (intc_mmio.v). Se acepta en la
+    // frontera de retirada si STATUS.IE, IRQ_MASK[0] y !IN_EXC.
+    input irq,
 
     (* pipeline_stage = "_CTL" *) output reg halted,
     (* pipeline_stage = "WB" *) output reg error,
@@ -315,6 +318,8 @@ module cpu #(
   wire ctl_exc;               // a fault that goes to the handler (EE=1)
   wire ctl_fault_halt;        // a fault that stops the machine, as always
   wire ctl_eret;              // an ERET retires
+  wire ctl_irq_ok;            // an interrupt would be accepted now
+  wire ctl_irq;               // ... and is taken as this instruction retires
   wire ctl_wb_redirect;       // WB sends the fetch to the handler or back
   wire [31:0] ctl_wb_target;
   wire ctl_fetch_flush;       // the IF queue is emptied and restarted
@@ -670,8 +675,13 @@ module cpu #(
   // Events seen by the stages (raw_hazard itself is computed in ID).
   // An ERET stops what is behind it like HALT or an error: nothing younger
   // may reach memory before the fetch goes back to EPC.
+  //
+  // The same goes for an interrupt that would be accepted: nothing younger may
+  // touch memory (or MMIO) before the handler runs, so a store behind the
+  // boundary is never done twice or lost.
   assign wb_stops_machine = wb_valid &&
-      (wb_error || wb_halt_after_retire || ctl_step_active || wb_sys == SYS_ERET);
+      (wb_error || wb_halt_after_retire || ctl_step_active || wb_sys == SYS_ERET ||
+       ctl_irq_ok);
   assign id_live = id_valid && !if_redirect;
 
   // Per-cycle decisions.
@@ -705,9 +715,18 @@ module cpu #(
   assign ctl_exc = ctl_fault && csr_ee && !csr_in_exc && wb_error_code != ERROR_ROP;
   assign ctl_fault_halt = ctl_fault && !ctl_exc;
   assign ctl_eret = ctl_retire && wb_sys == SYS_ERET;
-  assign ctl_wb_redirect = ctl_exc || ctl_eret;
-  assign ctl_wb_target = ctl_exc ? csr_tvec : csr_epc;
-  assign ctl_fetch_flush = ctl_abort || ctl_fault || ctl_retire_stop || ctl_eret;
+
+  // Interrupts: taken between two instructions, when the one in WB retires
+  // (its effects stay; EPC is the next one). Not on an ERET or a CSR write
+  // (they change IE/IN_EXC/EPC in this very cycle: the interrupt waits one
+  // instruction), nor on a HALT or a STEP (the stop wins).
+  assign ctl_irq_ok = csr_ie && irq && csr_irq_mask[0] && !csr_in_exc;
+  assign ctl_irq = ctl_retire && ctl_irq_ok && !ctl_retire_stop &&
+                   wb_sys != SYS_ERET && wb_sys != SYS_CSRW && wb_sys != SYS_CSRRW;
+
+  assign ctl_wb_redirect = ctl_exc || ctl_irq || ctl_eret;
+  assign ctl_wb_target = (ctl_exc || ctl_irq) ? csr_tvec : csr_epc;
+  assign ctl_fetch_flush = ctl_abort || ctl_fault || ctl_retire_stop || ctl_eret || ctl_irq;
   assign ctl_flush = ctl_fetch_flush;
 
   // CSRW and CSRRW write when they retire; Ra travels in wb_aux.
@@ -716,8 +735,11 @@ module cpu #(
       .clk(clk), .reset(core_reset),
       .rd_addr(mem_rop_bits[11:0]), .rd_data(csr_rd_data), .rd_valid(csr_rd_valid),
       .wr_en(csr_wr_en), .wr_addr(wb_csr), .wr_data(wb_aux),
-      .exc_take(ctl_exc), .exc_epc(wb_pc), .exc_cause({24'd0, wb_error_code}),
-      .exc_badaddr(wb_aux), .exc_badaddr_valid(wb_error_code == ERROR_MEMORY_ACCESS),
+      .exc_take(ctl_exc || ctl_irq),
+      .exc_epc(ctl_irq ? wb_next_pc : wb_pc),
+      .exc_cause(ctl_irq ? 32'h8000_0000 : {24'd0, wb_error_code}),
+      .exc_badaddr(wb_aux),
+      .exc_badaddr_valid(!ctl_irq && wb_error_code == ERROR_MEMORY_ACCESS),
       .eret_take(ctl_eret),
       .ie(csr_ie), .ee(csr_ee), .in_exc(csr_in_exc),
       .tvec(csr_tvec), .epc(csr_epc), .irq_mask(csr_irq_mask)
@@ -2286,7 +2308,8 @@ module cpu #(
       if (ctl_retire) begin
         instruction_retired <= 1'b1;
         perf_muldiv_retired <= wb_md_counted;
-        architectural_pc <= (wb_sys == SYS_ERET) ? csr_epc : wb_next_pc;
+        architectural_pc <= ctl_irq ? csr_tvec :
+                            (wb_sys == SYS_ERET) ? csr_epc : wb_next_pc;
         wb_valid <= 1'b0;
       end
       // A memory access moves on in the cycle it ends (mem_done), with its

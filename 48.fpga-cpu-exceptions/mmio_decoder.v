@@ -90,6 +90,10 @@ module mmio_decoder #(
     parameter HAS_AUDIO = 0,
     // 1 si hay bloque SD (sd_spi.v) en 0x8080_0000.
     parameter HAS_SD = 0,
+    // 1 si hay TIMER (timer_mmio.v) en 0x8030_0000 y controlador de interrupciones
+    // (intc_mmio.v) en 0x8040_0000.
+    parameter HAS_TIMER = 0,
+    parameter HAS_INTC = 0,
     // Cuantas ranuras del array de CPU PERFORMANCE existen de verdad (mmio.md
     // §12.6): las demas dan error, no ceros. Tiene que coincidir con
     // `NUM_COUNTERS` de `cpu_perf_counters`. Por defecto dos --CYCLES y RETIRED--,
@@ -138,6 +142,13 @@ module mmio_decoder #(
     output wire        sd_select,
     input  wire [31:0] sd_read_data,
     input  wire        sd_error,
+    // TIMER e INTC, como SD: read_data y el error solo valen con su select.
+    output wire        timer_select,
+    input  wire [31:0] timer_read_data,
+    input  wire        timer_error,
+    output wire        intc_select,
+    input  wire [31:0] intc_read_data,
+    input  wire        intc_error,
     // Los contadores ya no son de solo lectura: PERF_CTRL y PERF_OVF se
     // escriben, asi que necesitan `select` filtrado.
     output wire        perf_select,
@@ -162,6 +173,8 @@ module mmio_decoder #(
   localparam [10:0] BLK_CPU_PERF = 11'h101;   // 0x8101_0000
   localparam [10:0] BLK_AUDIO    = 11'h070;   // 0x8070_0000
   localparam [10:0] BLK_SD       = 11'h080;   // 0x8080_0000
+  localparam [10:0] BLK_TIMER    = 11'h030;   // 0x8030_0000
+  localparam [10:0] BLK_INTC     = 11'h040;   // 0x8040_0000
 
   wire [10:0] block  = address[26:16];
   wire [15:0] offset = address[15:0];
@@ -179,9 +192,12 @@ module mmio_decoder #(
   wire es_input_d  = !fuera && (block == BLK_INPUT) && (HAS_INPUT != 0);
   wire es_audio_d  = !fuera && (block == BLK_AUDIO) && (HAS_AUDIO != 0);
   wire es_sd_d     = !fuera && (block == BLK_SD) && (HAS_SD != 0);
+  wire es_timer_d  = !fuera && (block == BLK_TIMER) && (HAS_TIMER != 0);
+  wire es_intc_d   = !fuera && (block == BLK_INTC) && (HAS_INTC != 0);
 
   reg es_system, es_phase, es_serial, es_video, es_perf, es_input, es_audio;
   reg es_sd;
+  reg es_timer, es_intc;
   reg select_q;
   reg error_direccion_q;
 
@@ -221,6 +237,8 @@ module mmio_decoder #(
     es_input  <= es_input_d;
     es_audio  <= es_audio_d;
     es_sd     <= es_sd_d;
+    es_timer  <= es_timer_d;
+    es_intc   <= es_intc_d;
     error_direccion_q <= error_direccion;
     select_q <= select;
   end
@@ -231,6 +249,8 @@ module mmio_decoder #(
   assign input_select  = select_q && !error_direccion_q && es_input;
   assign audio_select  = select_q && !error_direccion_q && es_audio;
   assign sd_select     = select_q && !error_direccion_q && es_sd;
+  assign timer_select  = select_q && !error_direccion_q && es_timer;
+  assign intc_select   = select_q && !error_direccion_q && es_intc;
   assign phase_select  = select_q && !error_direccion_q && es_phase;
 
   // DEUDA CONOCIDA, y merece leerse entera.
@@ -303,6 +323,11 @@ module mmio_decoder #(
   // SD: cinco palabras. Permisos y valores los valida el dispositivo.
   wire e_sd = offset_alto || !word_aligned || (palabra > 6'd4);
 
+  // TIMER: siete palabras (TIME_LO..HZ); INTC: cinco (PENDING..MASTER_ERR).
+  // Permisos y valores los valida el dispositivo.
+  wire e_timer = offset_alto || !word_aligned || (palabra > 6'd6);
+  wire e_intc = offset_alto || !word_aligned || (palabra > 6'd4);
+
   // Disposicion de §12.6. Aqui SI hay registros por encima de +0xFF: el array
   // llega hasta +0x0FC y el control esta detras, en +0x100.
   //
@@ -313,7 +338,7 @@ module mmio_decoder #(
       : ((offset > 16'h0108) || !word_aligned || (offset[15:8] != 8'h01));
 
   wire hay_bloque = es_system_d || es_phase_d || es_serial_d || es_video_d || es_perf_d
-                    || es_input_d || es_audio_d || es_sd_d;
+                    || es_input_d || es_audio_d || es_sd_d || es_timer_d || es_intc_d;
 
   always @* begin
     error_direccion = fuera || !hay_bloque
@@ -324,6 +349,8 @@ module mmio_decoder #(
         || (es_input_d  && e_input)
         || (es_audio_d  && e_audio)
         || (es_sd_d     && e_sd)
+        || (es_timer_d  && e_timer)
+        || (es_intc_d   && e_intc)
         || (es_perf_d   && e_perf);
   end
 
@@ -348,11 +375,20 @@ module mmio_decoder #(
   always @(posedge clk)
     if (sd_select) sd_error_q <= sd_error;
 
+  // TIMER e INTC: el error de un acceso vale en el ciclo de su select.
+  reg timer_error_q, intc_error_q;
+  always @(posedge clk) begin
+    if (timer_select) timer_error_q <= timer_error;
+    if (intc_select) intc_error_q <= intc_error;
+  end
+
   always @(posedge clk) begin
     error <= error_direccion_q || (es_video && video_error)
              || (es_input && input_error) || (es_phase && phase_error)
              || (es_audio && (audio_select ? audio_error : audio_error_q))
-             || (es_sd && (sd_select ? sd_error : sd_error_q));
+             || (es_sd && (sd_select ? sd_error : sd_error_q))
+             || (es_timer && (timer_select ? timer_error : timer_error_q))
+             || (es_intc && (intc_select ? intc_error : intc_error_q));
 
     if (es_system)      read_data <= system_read_data;
     else if (es_phase)  read_data <= phase_read_data;
@@ -362,6 +398,8 @@ module mmio_decoder #(
     else if (es_input)  read_data <= input_read_data;
     else if (es_audio)  read_data <= audio_select ? audio_read_data : read_data;
     else if (es_sd)     read_data <= sd_select ? sd_read_data : read_data;
+    else if (es_timer)  read_data <= timer_select ? timer_read_data : read_data;
+    else if (es_intc)   read_data <= intc_select ? intc_read_data : read_data;
     else                read_data <= 32'd0;
   end
 endmodule
