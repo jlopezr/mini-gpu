@@ -14,6 +14,7 @@ from tools.codon_compat import load_le, load_u32, store_le, store_u32
 from tools.mmio_device import MmioDevice
 from tools.fp32 import fp32_binary, fp32_compare, fp32_to_int, int_to_fp32
 from tools.sim_devices import InputDevice, SerialDevice, VideoDevice
+from tools.sim_irq import InterruptController, TimerDevice
 from tools.sim_sd import SDCardDevice
 from rop import Rop
 
@@ -179,15 +180,24 @@ class CPU:
     csr_irq_mask: int
     csr_scratch: int
     fault_address: int
-    # Linea de interrupcion hacia la CPU (la pone quien modele un controlador).
+    # Linea de interrupcion hacia la CPU. Con controlador la pone el, tras cada
+    # instruccion; sin el la pone quien use el simulador (los tests).
     irq: bool
+    timer: TimerDevice | None
+    intc: InterruptController | None
+    # Eventos que el controlador recoge tras la instruccion: fin de frame y
+    # flanco de subida del error pegajoso de la ROP.
+    vblank_event: bool
+    rop_error_seen: bool
 
     def __init__(self, memory_size: int = 32 * 1024 * 1024,
                  video: VideoDevice | None = None,
                  serial: SerialDevice | None = None,
                  sysid: SysIdDevice | None = None,
                  input_device: InputDevice | None = None,
-                 sd: SDCardDevice | None = None):
+                 sd: SDCardDevice | None = None,
+                 timer: TimerDevice | None = None,
+                 intc: InterruptController | None = None):
         self.regs = [0] * 32
         self.pc = 0
         self.memory = bytearray(memory_size)
@@ -207,6 +217,12 @@ class CPU:
         self.input = input_device
         # La microSD (45.fpga-cpu-sd). Sin imagen, 0x80800000 no existe.
         self.sd = sd
+        # Temporizador y controlador de interrupciones (48.fpga-cpu-exceptions).
+        # Sin ellos, 0x80300000 y 0x80400000 son memoria fuera de rango.
+        self.timer = timer
+        self.intc = intc
+        self.vblank_event = False
+        self.rop_error_seen = False
         # El bloque de identificacion. A diferencia de los otros dos, este se
         # construye SIEMPRE si no se pasa: es el unico dispositivo que toda
         # carpeta con juego de comandos tiene, asi que un programa que se
@@ -219,7 +235,9 @@ class CPU:
             devices=declared_devices(serial=serial is not None,
                                      video=video is not None,
                                      input=input_device is not None,
-                                     sd=sd is not None))
+                                     sd=sd is not None,
+                                     timer=timer is not None,
+                                     intc=intc is not None))
         self.rop = Rop()
         self.reset_csrs()
         self.irq = False
@@ -307,6 +325,10 @@ class CPU:
             return self.input
         if self.sd is not None and self.sd.contains(address):
             return self.sd
+        if self.timer is not None and self.timer.contains(address):
+            return self.timer
+        if self.intc is not None and self.intc.contains(address):
+            return self.intc
         if self.sysid is not None and self.sysid.contains(address):
             return self.sysid
         return None
@@ -322,6 +344,13 @@ class CPU:
         self.instructions_executed = 0
         self.rop.reset()
         self.reset_csrs()
+        if self.timer is not None:
+            self.timer.reset()
+        if self.intc is not None:
+            self.intc.reset()
+            self.irq = False
+        self.vblank_event = False
+        self.rop_error_seen = False
 
     def set_register(self, index: int, value: int) -> None:
         """Escribe un registro. R0 está cableado a cero y descarta la escritura.
@@ -433,7 +462,10 @@ class CPU:
             # El reloj de frames avanza ANTES de ejecutar, para que la parada
             # por HALT_AT ocurra en el mismo sitio que en el hardware: al
             # completarse el intercambio, no una instruccion despues.
+            frames_before = self.video.frame_count
             self.video.tick()
+            if self.video.frame_count != frames_before:
+                self.vblank_event = True
             if self.video.halt_request:
                 self.video.halt_request = False
                 self.halted = True
@@ -873,7 +905,30 @@ class CPU:
             self.serial.tick()
         if self.input is not None:
             self.input.tick()
+        self.tick_interrupts()
         self.accept_interrupt(instr, opcode)
+
+    def tick_interrupts(self) -> None:
+        """Un paso del temporizador y del controlador, tras cada instruccion.
+
+        El controlador recoge el disparo del temporizador, el fin de frame de
+        vídeo y el flanco de subida del error pegajoso de la ROP (el unico
+        maestro con error que este modelo conoce: no hay DMA de audio ni
+        errores de la malla de video). Su salida pasa a ser la linea `irq`.
+        """
+        timer_event = False
+        if self.timer is not None:
+            timer_event = self.timer.advance()
+        if self.intc is None:
+            return
+        master_error = 0
+        rop_error = self.rop.sticky_error
+        if rop_error and not self.rop_error_seen:
+            master_error = 4
+        self.rop_error_seen = rop_error
+        self.intc.tick(timer_event, self.vblank_event, master_error)
+        self.vblank_event = False
+        self.irq = self.intc.irq
 
     def accept_interrupt(self, instr: int, opcode: int) -> None:
         """Toma la interrupcion pendiente en la frontera entre instrucciones.

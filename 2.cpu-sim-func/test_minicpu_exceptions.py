@@ -64,10 +64,11 @@ def addi(rd: int, ra: int, value: int) -> int:
     return encode_i(0x11, rd, ra, value)
 
 
-def make_cpu(main: list[int], handler: list[int] | None = None) -> CPU:
+def make_cpu(main: list[int], handler: list[int] | None = None,
+             handler_at: int = HANDLER) -> CPU:
     cpu = CPU(memory_size=0x200)
-    words = list(main) + [NOP] * (HANDLER // 4 - len(main))
-    assert len(words) == HANDLER // 4, "el programa principal no cabe"
+    words = list(main) + [NOP] * (handler_at // 4 - len(main))
+    assert len(words) == handler_at // 4, "el programa principal no cabe"
     words += handler or []
     cpu.load_program(b"".join(w.to_bytes(4, "little") for w in words))
     return cpu
