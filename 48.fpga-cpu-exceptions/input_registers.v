@@ -88,7 +88,10 @@ module input_registers (
     input  wire        presence_keyboard,
     input  wire        presence_mouse,
     // Huecos libres de la FIFO, 0..16: es el control de flujo del adaptador.
-    output wire [4:0]  free_slots
+    output wire [4:0]  free_slots,
+    // Hay eventos en la FIFO: es la fuente de nivel INPUT del controlador de
+    // interrupciones. Baja sola cuando el programa los lee.
+    output wire        input_nonempty
 );
   localparam integer DEPTH = 16;
 
@@ -202,6 +205,7 @@ module input_registers (
   wire lost = event_valid && !ctrl_flush && full && !do_pop;
 
   assign free_slots = DEPTH[4:0] - count;
+  assign input_nonempty = !empty;
 
   always @(posedge clk) begin
     if (reset) begin

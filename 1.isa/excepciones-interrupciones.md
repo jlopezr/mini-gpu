@@ -310,8 +310,24 @@ IRQ_LINEA = |(PENDING & ENABLE)
 | 2 | evento | `MASTER_ERROR`: algún bit de `MASTER_ERR` (§5.5) |
 | 3 | nivel | `SERIAL_RX`: hay datos en la cola serie |
 | 4 | nivel | `INPUT`: hay eventos de teclado o ratón |
-| 5 | nivel | `AUDIO_LOW`: el anillo de audio está bajo |
+| 5 | nivel | `AUDIO_LOW`: el anillo de audio está bajo (abajo) |
 | 6–31 | — | Reservadas |
+
+**`AUDIO_LOW` y `LOW_WATER`.** «Bajo» necesita un umbral, y lo fija el software con un
+registro nuevo del bloque de audio, `LOW_WATER` (`0x80700044`, R/W, 32 bits). Se mide
+en **frames**, la misma unidad que los cursores del anillo (un frame son 4 bytes de
+audio estéreo):
+
+```
+AUDIO_LOW = AUDIO_CTRL.ENABLE && LOW_WATER != 0 && (WRITE_CURSOR - READ_CURSOR) < LOW_WATER
+```
+
+- `LOW_WATER = 0` (reset) desactiva la fuente: el comportamiento de hoy.
+- Es un nivel, así que baja solo cuando el manejador escribe audio suficiente para que
+  `WRITE_CURSOR - READ_CURSOR` alcance `LOW_WATER`.
+- Si `WRITE_CURSOR - READ_CURSOR` supera el tamaño del anillo, el lector se resincroniza
+  (`audio_dma.v`) y el nivel deja de estar bajo: no se interpreta como `AUDIO_LOW`.
+- El simulador funcional no modela audio, así que esta fuente solo existe en el RTL.
 
 `DEVICES.INTC` pasa a 1 cuando el controlador existe. Hasta entonces los accesos a
 este bloque siguen generando error, como indica `mmio.md` §11.

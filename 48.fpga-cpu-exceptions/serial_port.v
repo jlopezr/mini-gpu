@@ -125,7 +125,11 @@ module serial_port #(
     output wire [7:0]  host_rx_free,    // huecos: es el control de flujo
     input  wire        host_pop,        // un byte hacia RECV_BYTES
     output wire [7:0]  host_tx_data,
-    output wire [7:0]  host_tx_count
+    output wire [7:0]  host_tx_count,
+
+    // Hay datos en la cola de entrada: es la fuente de nivel SERIAL_RX del
+    // controlador de interrupciones. Baja sola cuando el programa la vacia.
+    output wire        rx_nonempty
 );
   localparam [5:0] REG_DATA   = 6'd0;
   localparam [5:0] REG_STATUS = 6'd1;
@@ -177,6 +181,7 @@ module serial_port #(
       .pop(host_pop), .head(tx_head), .count(tx_count));
 
   assign host_rx_free  = DEPTH[7:0] - {{(8 - ABITS - 1){1'b0}}, rx_count};
+  assign rx_nonempty   = (rx_count != 0);
   assign host_tx_data  = tx_head;
   assign host_tx_count = {{(8 - ABITS - 1){1'b0}}, tx_count};
 

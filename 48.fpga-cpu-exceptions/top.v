@@ -662,6 +662,7 @@ module top (
       .rsp_rdata(rop_rsp_rdata), .rsp_error(rop_rsp_error));
 
   wire audio_select, audio_error, audio_enabled, audio_clear_underruns;
+  wire audio_low, serial_rx_nonempty, input_nonempty;
   wire [31:0] audio_read_data, audio_ring_base, audio_write_cursor;
   wire [4:0] audio_ring_log2_frames;
   audio_mmio audio_mmio_i(
@@ -671,7 +672,7 @@ module top (
       .enabled(audio_enabled), .ring_base(audio_ring_base),
       .ring_log2_frames(audio_ring_log2_frames), .write_cursor(audio_write_cursor),
       .read_cursor(audio_dma_read_cursor), .fifo_level({7'd0, audio_fifo_level}), .fifo_empty(audio_fifo_level == 0), .underruns(audio_underruns_pix), .sample_ticks(audio_sample_ticks_clk), .asp_packets(hdmi_asp_packets_clk), .asp_overruns(hdmi_asp_overruns_clk), .acr_n(hdmi_acr_n), .acr_cts(hdmi_acr_cts), .acr_header(hdmi_acr_header), .acr_sub_0(hdmi_acr_sub_0),
-      .clear_underruns(audio_clear_underruns));
+      .clear_underruns(audio_clear_underruns), .audio_low(audio_low));
   audio_dma audio_dma_i(
       .clk(clk), .reset(reset), .enabled(audio_enabled),
       .ring_base(audio_ring_base), .ring_log2_frames(audio_ring_log2_frames),
@@ -1070,7 +1071,8 @@ module top (
   always @(posedge clk) rop_error_q <= reset ? 1'b0 : rop_error;
   wire rop_error_pulse = rop_error && !rop_error_q;
 
-  // Fuentes de nivel (SERIAL_RX, INPUT, AUDIO_LOW): sin cablear todavia, a cero.
+  // Fuentes de nivel: SERIAL_RX (cola serie con datos), INPUT (FIFO de entrada con
+  // eventos) y AUDIO_LOW (anillo bajo LOW_WATER, audio_mmio.v); bajan solas.
   intc_mmio intc_i(
       .clk(clk), .reset(reset), .select(intc_select), .write(mmio_write),
       .write_mask(mmio_write_mask), .address(mmio_address[15:0]),
@@ -1078,7 +1080,7 @@ module top (
       .mmio_error(intc_error),
       .ev_timer(timer_event), .ev_vblank(fill_start && fill_first),
       .master_error({rop_error_pulse, audio_error_pulse, video_error_pulse}),
-      .lvl_serial_rx(1'b0), .lvl_input(1'b0), .lvl_audio_low(1'b0),
+      .lvl_serial_rx(serial_rx_nonempty), .lvl_input(input_nonempty), .lvl_audio_low(audio_low),
       .irq(intc_irq));
   // Tarjeta microSD en 0x80800000 (sd_spi.v). EXPERIMENTAL.
   wire sd_mosi, sd_csn;
@@ -1157,7 +1159,8 @@ module top (
       .host_push(serial_host_push), .host_push_data(serial_host_push_data),
       .host_rx_free(serial_host_rx_free),
       .host_pop(serial_host_pop), .host_tx_data(serial_host_tx_data),
-      .host_tx_count(serial_host_tx_count));
+      .host_tx_count(serial_host_tx_count),
+      .rx_nonempty(serial_rx_nonempty));
 
   // INPUT (teclado y raton) en 0x80600000. No hay ningun teclado ni raton
   // conectado a la FPGA: los eventos llegan del PC por el monitor. La presencia
@@ -1172,7 +1175,8 @@ module top (
       .presence_write(input_presence_write),
       .presence_keyboard(input_presence_keyboard),
       .presence_mouse(input_presence_mouse),
-      .free_slots(input_free_slots));
+      .free_slots(input_free_slots),
+      .input_nonempty(input_nonempty));
 
   // Modo de reserva: el patron del hito A, generado por logica pura sin tocar
   // el line buffer. Con FIRE1 pulsado se muestra ese y no el scanout. Es el
