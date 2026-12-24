@@ -3,3 +3,6 @@
 *.APP
 *.bin
 *.hex
+
+# Stunts: los datos del juego original tienen copyright y no se versionan, ni el .APP ni los ficheros.
+/games/stunts/
