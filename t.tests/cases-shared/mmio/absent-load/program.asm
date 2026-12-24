@@ -3,6 +3,9 @@
 ; bloque entero del mapa que este prototipo no implementa.
 .include "mmio.inc"
 
-    LI    R1, MMIO_TIMER_BASE
+; 0x8090_0000 no es de ningun prototipo. Antes se usaba MMIO_TIMER_BASE, pero el
+; temporizador ya existe en los prototipos con la capability exceptions (48).
+
+    LI    R1, 0x80900000
     LOAD  R2, R1, 0
     HALT

@@ -1,7 +1,13 @@
 """`romconst`: las constantes de .rodata, como inmediato."""
+import sys
 import unittest
+from pathlib import Path
 
-from test_mini_opt import PASSES, final_registers, parse_unit, render_unit
+# Con `discover -t t.tests` el modulo se importa como unit.compiler.*, y entonces
+# `test_mini_opt` (su vecino) no esta en sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from test_mini_opt import PASSES, final_registers, parse_unit, render_unit  # noqa: E402
 
 PROGRAM = """\
 .text
