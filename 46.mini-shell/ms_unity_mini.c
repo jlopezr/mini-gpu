@@ -26,5 +26,6 @@
 #include "../v.tui/console_mini.c"
 
 #include "ms_fs_mini.c"
+#include "ms_exc_mini.c"
 #include "ms_exec_mini.c"
 #include "ms_main.c"

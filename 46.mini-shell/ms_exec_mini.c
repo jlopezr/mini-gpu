@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include "ms_exec.h"
+#include "ms_exc.h"
 #include <mmio.h>
 
 #define SLED_BYTES   8192u
@@ -31,11 +32,21 @@
 #define ENV_ADDRESS  0x01EFD000u            /* 4 KB under the sled: "CWD1" and the folder (vfs.c) */
 #define ENV_MAGIC    0x31445743u
 #define ENV_CAP      256u
-#define LOAD_LIMIT   ENV_ADDRESS            /* a program must fit under that block */
+#define LOAD_LIMIT   MS_EXC_REPORT          /* a program must fit under the exception report (ms_exc.h) */
 #define MIN_MEMORY   0x02000000u            /* the shell is in the last MB of 32 MiB */
 #define SYSID_MEM_SIZE (*(volatile unsigned *)0x80000014u)
 #define JR_R31       0xB81F0000u            /* what `JR R31` assembles to */
 #define CHUNK        4096
+
+#define DEVICE_AUDIO (1u << 12)              /* SYSTEM.DEVICES: mmio.md 5.4 */
+
+/* Not every system has the HDMI audio engine (the simulator does not): a write to a register of a device
+ * that is not there is a memory-access error, and in the shell's start-up that stopped it dead. */
+static void audio_idle(void)
+{
+    if ((REG(SYSTEM_DEVICES) & DEVICE_AUDIO) != 0u)
+        *(volatile unsigned *)MMIO_AUDIO_CTRL_ADDR = 0u;
+}
 
 static unsigned char chunk[CHUNK];
 static MsProgress progress_fn;
@@ -48,7 +59,7 @@ void ms_exec_forget(void)
     /* A program that ends with exit() comes back through crt0 to the shell's byte 0, not to the call site in
      * ms_exec_run, so the stop after the call never runs for it. The shell starts here every time, so make sure
      * no program leaves the HDMI audio DMA running over a ring that is no longer its own. */
-    *(volatile unsigned *)MMIO_AUDIO_CTRL_ADDR = 0u;
+    audio_idle();
 }
 
 /* The folder of `path`: "/pc/games/doom/DOOM.APP" -> "/pc/games/doom"; "/X.APP" -> "/". */
@@ -130,6 +141,8 @@ int ms_exec(const char *path, const char **error)
     }
 
     leave_folder(path);
+    if (ms_exc_available())
+        ms_exc_note_program(path, total);    /* so an exception report can say whose it is */
     sled = (volatile unsigned *)SLED_ADDRESS;
     for (i = 0; i < SLED_BYTES / 4 - 1; ++i)
         sled[i] = 0;                         /* NOP */
@@ -148,6 +161,6 @@ int ms_exec(const char *path, const char **error)
     /* The program may leave peripherals running: Doom's HDMI audio DMA keeps reading its SDRAM ring if the
      * program leaves through exit() without S_Shutdown. Put the audio engine back to idle before the shell
      * takes over again. */
-    *(volatile unsigned *)MMIO_AUDIO_CTRL_ADDR = 0u;
+    audio_idle();
     return 0;
 }

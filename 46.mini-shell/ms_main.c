@@ -52,6 +52,7 @@
 #define CMD_ABOUT_OK 106
 #define CMD_VIEW    107
 #define CMD_HIDDEN  108
+#define CMD_EXC_OK  109                      /* "Back to the shell" in the exception window (ms_exc_view.c) */
 #define PC_PROBE_MS 4000ul   /* how often the root looks again for a PC */
 #define FIND_CAP    16       /* characters of the name typed after "/" (and the end mark) */
 
@@ -1235,6 +1236,16 @@ static void about_close(App *app)
     tui_desktop_set_focus(&app->desktop, &app->left.list.control);
 }
 
+#include "ms_exc_view.c"
+
+static void cmd_exc_ok(void *context, int command)
+{
+    App *app = (App *)context;
+
+    (void)command;
+    exc_view_close(&app->desktop, &app->left.list.control);
+}
+
 static void cmd_about(void *context, int command)
 {
     App *app;
@@ -1257,6 +1268,7 @@ static void cmd_about_ok(void *context, int command)
 static const TuiCommand command_table[] = {
     { CMD_ABOUT,    0, cmd_about },
     { CMD_ABOUT_OK, 0, cmd_about_ok },
+    { CMD_EXC_OK, 0, cmd_exc_ok },
     { CMD_OPEN,   0, cmd_open },
     { CMD_UP,     0, cmd_up },
     { CMD_RELOAD, 0, cmd_reload },
@@ -1432,6 +1444,16 @@ int main(void)
     app.notice = 0;
     tui_desktop_set_focus(&app.desktop, &app.left.list.control);
 
+    /* On a CPU with exceptions, catch them; if the shell was restarted by one, say what it was. */
+    if (ms_exc_available()) {
+        const MsExcReport *report;
+
+        ms_exc_install();
+        report = ms_exc_take();
+        if (report != 0)
+            exc_view_open(&app.desktop, report);
+    }
+
     last_probe = ms_clock_ms();
 
     while (app.running) {
@@ -1469,8 +1491,12 @@ int main(void)
             event.key == '/' &&
             app.desktop.capture == 0 &&
             in_list &&
-            !app.about_open) {
+            !app.about_open && !exc_view.open) {
             search_begin(&app);
+        } else if (event.type == TUI_EV_KEY &&
+            event.key == TUI_KEY_ESCAPE &&
+            exc_view.open) {
+            exc_view_close(&app.desktop, &app.left.list.control);
         } else if (event.type == TUI_EV_KEY &&
             event.key == TUI_KEY_ESCAPE &&
             app.about_open) {

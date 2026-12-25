@@ -30,7 +30,10 @@ más estrecho que el del simulador, y un programa destinado a él debe respetarl
 por su cuenta. Ver `docs/resumen-prototipos.md`, sección "Memoria".
 
 Los errores detienen la CPU y conservan código y PC de la instrucción que los
-provocó. No existen vectores de excepción ni reanudación.
+provocó, salvo que el programa haya activado las excepciones (`STATUS.EE`, capability
+`exceptions`, ver 1.isa/isa.md): entonces saltan a `TVEC`. Eso, el temporizador y el
+controlador de interrupciones solo existen con `--exceptions` (por defecto el CPU
+se parece a un prototipo sin ellos).
 """
 
 from __future__ import annotations
@@ -105,13 +108,25 @@ def main() -> None:
              "El PC sigue empezando en 0: el programa de arriba suele ser un trampolin que salta ahi "
              "(p. ej. 46.mini-shell/top_trampoline.asm con el shell en 0x01F00000)",
     )
+    parser.add_argument(
+        "--exceptions",
+        action="store_true",
+        help="anade el temporizador (0x80300000) y el controlador de interrupciones "
+             "(0x80400000), como el prototipo 48; el programa que detecte esos bits en "
+             "DEVICES puede activar las excepciones precisas",
+    )
     sim_peripherals.add_arguments(parser)
     sim_profile.add_arguments(parser)
     args = parser.parse_args()
 
     try:
         sim_peripherals.warn_missing_video(args.program, args)
-        cpu = CPU(args.memory_size, **sim_peripherals.from_arguments(args))
+        peripherals = sim_peripherals.from_arguments(args)
+        if args.exceptions:
+            from tools.sim_irq import InterruptController, TimerDevice
+            peripherals["timer"] = TimerDevice()
+            peripherals["intc"] = InterruptController()
+        cpu = CPU(args.memory_size, **peripherals)
         program = load_program_file(args.program)
         extra = [(int(address, 0), load_program_file(Path(name))) for address, name in args.load]
         profile = sim_profile.from_arguments(args)
