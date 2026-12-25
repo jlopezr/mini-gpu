@@ -21,6 +21,10 @@ cada prototipo hoy está en
 [`../docs/resumen-prototipos.md`](../docs/resumen-prototipos.md), y **ninguno lo
 cumple todavía**.
 
+[`coherencia-caches.md`](coherencia-caches.md) explica qué caches y búferes tiene la CPU,
+quién escribe en memoria sin pasar por ellos y qué hace falta hoy en cada caso, y propone una
+instrucción `FENCE` (borrador, no implementada).
+
 `asm2/mini-asm.py` es el ensamblador actual y emite una palabra little-endian
 de 32 bits por instrucción. `mini_asm.py` queda como entrada de compatibilidad:
 

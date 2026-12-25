@@ -515,7 +515,8 @@ esquema que `GETID` (`0x30`). Formato I-Type:
 - Una implementación **sin** la capability `exceptions` solo admite `type = 0`. Los
   demás tipos producen `ERROR_INVALID_ENCODING`, igual que `GETID` con tipos que no
   admite.
-- Un `type` mayor que 5, o campos que deben valer cero con otro valor, producen
+- Un `type` mayor que 5 (el 6 queda reservado a la propuesta `FENCE`, ver
+  [coherencia-caches.md](coherencia-caches.md)), o campos que deben valer cero con otro valor, producen
   `ERROR_INVALID_ENCODING`.
 - `CSRRW` lee el CSR en `Rd` y escribe `Ra` en él **de forma atómica**. Si `Rd` es
   `R0` no se lee. `CSRW` es `CSRRW R0, csr, Ra`.

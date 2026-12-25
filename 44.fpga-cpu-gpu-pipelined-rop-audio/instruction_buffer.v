@@ -57,8 +57,10 @@
  * EBR arranca a ceros) y al dar la vuelta un barrido pone todas las lineas a 0.
  * Ver la cabecera de dcache.v.
  *
- * Esta CPU no escribe su propio codigo (`dmem` no pasa por aqui), asi que no
- * hay mas casos de incoherencia.
+ * Esta CPU no tiene instruccion para invalidar esta cache, y un STORE tampoco
+ * la invalida: solo `reset` y `cpu_halted`. Un programa que escriba codigo con
+ * STORE (el cargador del shell, ms_exec) tiene que sustituir las lineas a mano.
+ * Ver 1.isa/coherencia-caches.md.
  *
  * Lo que NO se guarda: las direcciones fuera de la SDRAM y las busquedas
  * anteriores a `init_done`. Se responden con 0xf8000000, que es un opcode

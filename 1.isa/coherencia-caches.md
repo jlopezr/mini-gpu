@@ -32,6 +32,8 @@ D-cache. Los bits `[11:1]` están reservados a cero.
 | Monitor, CPU en marcha | CPU, **instrucciones** | No hay forma. Solo vale parar y arrancar la CPU. |
 | La CPU copia un programa y salta a él (`ms_exec`) | I-cache | Un «trineo»: 2048 instrucciones en una zona de 8 KB alineada (`SLED_ADDRESS`, `ms_exec_mini.c:146`) que sustituyen las 512 líneas. Después de copiar el programa (`memcpy`, línea 128) y de escribir el trineo se lee un registro de sistema (líneas 151-152) para vaciar el búfer de escritura antes de saltar. |
 | ROP | CPU, datos | `ROPWAIT`, y `ROPWAIT INV` si la CPU puede tener esas líneas. |
+| CPU o monitor escriben un kernel | I-cache de la GPU (`gpu_imem_buffer.v`, el mismo `instruction_buffer` con 4 líneas) | Seguro **si se escribe con la GPU parada**: el búfer se invalida en el flanco de `halted` y una GPU parada no capta, así que no se rellena antes de lanzar. El lanzamiento (`WARP_START` o `RUN`) es MMIO y vacía el búfer de escritura de la CPU. Escribir un kernel mientras la GPU lo ejecuta no está definido. |
+| GPU escribe en la SDRAM | CPU, por su D-cache | **Sin cobertura.** La D-cache solo se invalida con `cpu_halted` y `ROPWAIT INV` (`49/top.v:453`); nada la invalida al acabar un kernel y `gpu_run` (`runtime/src/gpu_runtime.inc`) no lo hace. Si la CPU tiene en cache líneas del búfer que escribió la GPU, lee datos viejos. `ROPWAIT INV` serviría. **No probado en la placa.** Solo afecta a los prototipos con D-cache y GPU (47 y 49). |
 | CPU | ROP, vídeo, DMA, audio | Cualquier acceso MMIO vacía el búfer (el `SWAP` de vídeo es MMIO). Para el ROP, `ROPSUBMIT.F`. |
 | CPU | Monitor en marcha (la escritura directa `'w'` de `/pc`) | `block()` manda la cabecera de la trama con `serial_putc` **después** de que el programa haya escrito sus datos. La UART es MMIO, y cualquier acceso MMIO vacía el búfer de escritura antes de salir, así que la SDRAM ya tiene los datos cuando el PC los lee. Lo dice también la cabecera de `vfs_pc.c`. |
 | Monitor en marcha (`'r'` de `/pc`) | CPU, sobre un búfer que la CPU escribió antes | Igual: la cabecera de la petición es MMIO y vacía el búfer antes de que el PC escriba, así que un volcado tardío de la CPU no puede pisar lo que escribe el PC. |
@@ -39,7 +41,16 @@ D-cache. Los bits `[11:1]` están reservados a cero.
 **Una cabecera desfasada.** `instruction_buffer.v` dice que «esta CPU no escribe su propio
 código, así que no hay más casos de incoherencia». Ya no es cierto: `ms_exec` copia el
 programa a la dirección 0 con `STORE` (`memcpy`, `ms_exec_mini.c:128`) y escribe con
-`STORE` el trineo que luego ejecuta (líneas 147-149). Hay que corregir ese comentario.
+`STORE` el trineo que luego ejecuta (líneas 147-149).
+
+Estado de la corrección del comentario de `instruction_buffer.v`:
+
+| Prototipos | Estado |
+|---|---|
+| 38, 42, 44 | Corregido. Sus bitstreams ya estaban STALE, así que no se pierde ninguno vigente. |
+| 45, 47, 48, 49 | **Pendiente.** Cambiar un comentario deja STALE un bitstream vigente (el 45 y el 48 con apio, el 47 con Diamond) y el 49 está sintetizándose. Se hará la próxima vez que haya que tocar su RTL. |
+| `gpu_imem_buffer.v` (22, 29, 36, 37, 44, 47, 49) | Revisado, sin cambios. Dice que «la GPU no escribe su propio código» y es cierto; lo que le falta decir es que el código que escriben la CPU o el monitor solo es seguro con la GPU parada (ver §2). No se toca para no dejar STALE los bitstreams vigentes de 36 y 37. |
+| READMEs de 18, 19, 21 y 30 | Sin cambios: en esas CPUs ningún programa carga código con `STORE`, y lo que dicen sigue siendo cierto. |
 
 ---
 
@@ -120,8 +131,11 @@ solo con D-cache), [mmio.md](mmio.md), bloque CPU PERF.
 
 ## 6. Preguntas abiertas
 
-- **GPU.** `gpu_instruction_buffer` y el resto del camino de la GPU no se han mirado. La
-  semántica de `FENCE` para los warps queda fuera de este documento.
+- **GPU → CPU.** El hueco de la D-cache descrito en §2. Hay que comprobar en la placa
+  (47 y 49) si de verdad se lee un dato viejo y, si es así, decidir si lo arregla el
+  runtime (`gpu_run` con `ROPWAIT INV` al final) o el RTL (invalidar al acabar un kernel).
+  Con `FENCE D` sería una instrucción más en `gpu_run`.
+- **Semántica de `FENCE` para los warps.** Queda fuera de este documento.
 - **Monitor.** No hay forma de que el PC pida una invalidación. Un comando del monitor
   que haga el equivalente de `FENCE D\|I` resolvería la escritura con la CPU en marcha
   sin pasar por el software de la placa. No se ha estudiado.

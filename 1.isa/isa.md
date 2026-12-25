@@ -1482,6 +1482,9 @@ Z que hay en memoria (con el mismo formato); si pasa, escribe Z y/o color según
 | La CPU escribe memoria que un trabajo pendiente lee o escribe | Indefinido: es una carrera del software |
 | El vídeo muestra lo que escribió el ROP | Después de `ROPWAIT`; el SWAP no espera al ROP por su cuenta |
 
+La propuesta `FENCE D` ([coherencia-caches.md](coherencia-caches.md)) invalidaría la D-cache sin
+depender del ROP; hoy el único camino es `ROPWAIT INV`.
+
 `F` es opcional porque cuesta: la CPU escribe la pila constantemente, y esperar
 a que terminen sus `STORE` en cada span pararía el pipeline sin necesidad cuando
 el ROP solo lee lo que él mismo escribió (el depth buffer).
