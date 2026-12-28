@@ -1,6 +1,9 @@
 [submodule "u.lcc"]
 	path = u.lcc
 	url = git@github.com:jlopezr/mini-lcc.git
+[submodule "u.tcc"]
+	path = u.tcc
+	url = https://github.com/jlopezr/tinycc.git
 [submodule "v.tui"]
 	path = v.tui
 	url = git@github.com:jlopezr/tui.git
