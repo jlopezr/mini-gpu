@@ -121,10 +121,14 @@ static int compile_file(const char *name) {
     char path[sizeof input->entries[0].name + 4];
     const char *output_path = "/pc/result.o";
 #ifdef MINI_LIBTCC_PC
-    char result[sizeof input->entries[0].name + sizeof "/pc/resultados/"];
+    char result[sizeof input->entries[0].name + sizeof "/pc/resultados/" + 2];
     strcpy(result, "/pc/resultados/");
     strcat(result, name);
+#ifdef MINI_LIBTCC_APP
+    strcpy(result + strlen(result) - 1, "APP");
+#else
     result[strlen(result) - 1] = 'o';
+#endif
     output_path = result;
 #endif
 
@@ -133,9 +137,17 @@ static int compile_file(const char *name) {
     compiler = tcc_new();
     if (!compiler) return 1;
     tcc_set_error_func(compiler, 0, save_diagnostic);
+#ifdef MINI_LIBTCC_APP
+    tcc_set_options(compiler, "-nostdinc -nostdlib -static -fno-asynchronous-unwind-tables "
+                              "-I/pc -Wl,-Ttext=0,-oformat=binary");
+    status = 2;
+    if (tcc_set_output_type(compiler, TCC_OUTPUT_EXE) == 0 &&
+        tcc_add_file(compiler, "/pc/crt0.o") == 0) {
+#else
     tcc_set_options(compiler, "-nostdinc -nostdlib -fno-asynchronous-unwind-tables -I/pc");
     status = 2;
     if (tcc_set_output_type(compiler, TCC_OUTPUT_OBJ) == 0) {
+#endif
         status = 3;
         if (tcc_add_file(compiler, path) == 0) {
             status = 4;

@@ -182,6 +182,16 @@ Para probar el servidor de archivos de `/pc`, pasa una carpeta de trabajo:
 El runner copia los fuentes y las cabeceras a esa carpeta. MiniCPU lee los
 `.c` por el puerto serie simulado y escribe cada ELF en `/pc/resultados/`.
 
+Para probar el enlazado nativo de una imagen plana pequeña:
+
+```powershell
+.\.venv\Scripts\python.exe t.tests/run-mini-tcc-native-tests.py u.tcc/mini-tcc.exe --app --pc-root _build/mini-libtcc/app-pc
+```
+
+TinyCC lee `crt0.o` y el fuente desde `/pc` y escribe `resultados/result.APP`.
+El runner ejecuta la imagen directamente, con la BSS ensuciada de antemano.
+El arranque de esta prueba termina con `HALT`.
+
 ### Casos por backend
 
 Desde `t.tests`. `--port` es opcional: sin él, detecta el primer adaptador
