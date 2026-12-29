@@ -99,8 +99,8 @@ Con `mini-tcc.exe` compilado y el entorno de C del host disponible para LCC:
 
 ```powershell
 .\.venv\Scripts\python.exe u.lcc/run-mini-tst.py --compare-optimizer --simulate
-.\.venv\Scripts\python.exe t.tests/run-mini-tcc-smoke.py u.tcc/mini-tcc.exe
-.\.venv\Scripts\python.exe t.tests/run-mini-tcc-smoke.py u.tcc/mini-tcc.exe --mini-opt --sizes
+.\.venv\Scripts\python.exe t.tests/run-mini-tcc-tests.py u.tcc/mini-tcc.exe
+.\.venv\Scripts\python.exe t.tests/run-mini-tcc-tests.py u.tcc/mini-tcc.exe --mini-opt --sizes
 ```
 
 ## Tabla por caso
@@ -328,8 +328,8 @@ La segunda pasada existente optimiza funciones hoja. En este caso `mini-opt` ya 
 ```powershell
 .\.venv\Scripts\python.exe t.tests/run-mini-lcc-tests.py --backend sim-cpu --instructions
 .\.venv\Scripts\python.exe t.tests/run-mini-lcc-tests.py --backend sim-cpu --instructions --optimize
-.\.venv\Scripts\python.exe t.tests/run-mini-tcc-smoke.py u.tcc/mini-tcc.exe --instructions
-.\.venv\Scripts\python.exe t.tests/run-mini-tcc-smoke.py u.tcc/mini-tcc.exe --instructions --mini-opt
+.\.venv\Scripts\python.exe t.tests/run-mini-tcc-tests.py u.tcc/mini-tcc.exe --instructions
+.\.venv\Scripts\python.exe t.tests/run-mini-tcc-tests.py u.tcc/mini-tcc.exe --instructions --mini-opt
 ```
 
 ### Tabla dinámica por caso

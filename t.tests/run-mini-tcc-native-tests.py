@@ -1,4 +1,4 @@
-"""Boot libtcc on MiniCPU and execute the ELF object it emits."""
+"""Run TinyCC on MiniCPU and test the programs it compiles."""
 from argparse import ArgumentParser
 from pathlib import Path
 import runpy
@@ -76,13 +76,13 @@ def main():
     linked = out / "boot.o"
     run(compiler, "-nostdlib", "-fno-asynchronous-unwind-tables", "-r", *objects, "-o", linked)
 
-    bridge = runpy.run_path(str(ROOT / "t.tests/run-mini-tcc-smoke.py"))
+    bridge = runpy.run_path(str(ROOT / "t.tests/run-mini-tcc-tests.py"))
     suite = runpy.run_path(str(LCC / "run-mini-tst.py"))
     isa = suite["load_module"]("mini_asm_for_libtcc", suite["ASM"]).isa
 
     def assemble(obj, image):
         source = image.with_suffix(".asm")
-        assembly = bridge["smoke_assembly"](obj.read_bytes(), {}, isa)
+        assembly = bridge["elf_to_asm"](obj.read_bytes(), {}, isa)
         source.write_text(assembly, encoding="ascii")
         run(sys.executable, ROOT / "tools/mini-asm", source,
             "-I", RUNTIME / "src", "-I", TCC / "lib", "-o", image)
@@ -157,7 +157,7 @@ def main():
             compiled += 1
     print(f"MiniCPU compiled {compiled}/{len(cases)} cases to ELF", flush=True)
     if args.suite:
-        command = [sys.executable, str(ROOT / "t.tests/run-mini-tcc-smoke.py"), str(compiler),
+        command = [sys.executable, str(ROOT / "t.tests/run-mini-tcc-tests.py"), str(compiler),
                    "--objects-dir", str(native_dir), "--from", str(args.start),
                    "--through", str(args.through)]
         if pc_root:

@@ -145,7 +145,7 @@ El runner de TinyCC usa los mismos fuentes y expectativas de `u.lcc/mini-tst`.
 Desde la raíz, con el ejecutable del target MiniISA ya compilado:
 
 ```powershell
-.\.venv\Scripts\python.exe t.tests/run-mini-tcc-smoke.py u.tcc/mini-tcc.exe
+.\.venv\Scripts\python.exe t.tests/run-mini-tcc-tests.py u.tcc/mini-tcc.exe
 ```
 
 Por defecto ejecuta los casos 01–185 en `sim-cpu`. Se puede acotar la pasada con
@@ -156,10 +156,10 @@ El runner enlaza con `crt0.s` y añade las rutinas auxiliares
 que el objeto referencia. Comprueba los registros, el estado de parada y los
 volcados de memoria que declare cada caso.
 
-### Arranque de libtcc en MiniCPU
+### Pruebas de TinyCC ejecutándose en MiniCPU
 
 ```powershell
-.\.venv\Scripts\python.exe t.tests/run-mini-libtcc.py u.tcc/mini-tcc.exe
+.\.venv\Scripts\python.exe t.tests/run-mini-tcc-native-tests.py u.tcc/mini-tcc.exe
 ```
 
 La prueba enlaza los objetos ELF del compilador cruzado y convierte la imagen
@@ -176,7 +176,7 @@ para evaluar los resultados. `--from` y `--through` acotan los casos y
 Para probar el servidor de archivos de `/pc`, pasa una carpeta de trabajo:
 
 ```powershell
-.\.venv\Scripts\python.exe t.tests/run-mini-libtcc.py u.tcc/mini-tcc.exe --suite --pc-root _build/mini-libtcc/pc
+.\.venv\Scripts\python.exe t.tests/run-mini-tcc-native-tests.py u.tcc/mini-tcc.exe --suite --pc-root _build/mini-libtcc/pc
 ```
 
 El runner copia los fuentes y las cabeceras a esa carpeta. MiniCPU lee los

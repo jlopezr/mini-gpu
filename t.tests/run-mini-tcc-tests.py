@@ -66,7 +66,7 @@ class MissingInt64Helper(ValueError):
 
 
 
-def smoke_assembly(obj, buffer_labels=None, isa=None):
+def elf_to_asm(obj, buffer_labels=None, isa=None):
     """Translate the supported ELF sections and relocations into mini-asm."""
     header = struct.unpack_from("<16sHHIIIIIHHHHHH", obj)
     if header[0][:7] != b"\x7fELF\x01\x01\x01" or header[1:3] != (1, 0x4D47):
@@ -324,7 +324,7 @@ def main():
             buffer_labels = {}
             try:
                 try:
-                    assembly = smoke_assembly(obj.read_bytes(), buffer_labels, isa)
+                    assembly = elf_to_asm(obj.read_bytes(), buffer_labels, isa)
                 except MissingInt64Helper:
                     if not helpers.exists():
                         subprocess.run([compiler, *cflags, "-c", str(TCC / "lib" / "mini-int64.c"),
@@ -333,7 +333,7 @@ def main():
                     subprocess.run([compiler, "-nostdlib", "-fno-asynchronous-unwind-tables",
                                     "-r", str(obj), str(helpers),
                                     "-o", str(combined)], check=True)
-                    assembly = smoke_assembly(combined.read_bytes(), buffer_labels, isa)
+                    assembly = elf_to_asm(combined.read_bytes(), buffer_labels, isa)
             except (ValueError, subprocess.CalledProcessError) as error:
                 print(f"FAIL {case} [object] {error}", file=sys.stderr, flush=True)
                 failed.append(case)
