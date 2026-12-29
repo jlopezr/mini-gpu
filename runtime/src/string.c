@@ -2,6 +2,7 @@
  * Código de CPU, byte a byte para que valga con cualquier puntero; memcpy copia
  * por palabras si los dos punteros están alineados a 4 (los framebuffers). */
 #include <string.h>
+#include <errno.h>
 #include <stdlib.h>
 
 void *memset(void *dst, int value, size_t n) {
@@ -128,6 +129,39 @@ char *strrchr(const char *s, int c) {
 char *strchr(const char *s, int c) {
     while (*s != (char)c) if (!*s++) return 0;
     return (char *)s;
+}
+
+char *strpbrk(const char *s, const char *accept) {
+    while (*s) {
+        if (strchr(accept, (unsigned char)*s)) return (char *)s;
+        ++s;
+    }
+    return 0;
+}
+
+char *strerror(int error) {
+    switch (error) {
+    case 0: return "Success";
+    case EPERM: return "Operation not permitted";
+    case ENOENT: return "No such file or directory";
+    case EIO: return "Input/output error";
+    case EBADF: return "Bad file descriptor";
+    case ENOMEM: return "Out of memory";
+    case EACCES: return "Permission denied";
+    case EEXIST: return "File exists";
+    case ENOTDIR: return "Not a directory";
+    case EISDIR: return "Is a directory";
+    case EINVAL: return "Invalid argument";
+    case EMFILE: return "Too many open files";
+    case ENOSPC: return "No space left on device";
+    case ESPIPE: return "Illegal seek";
+    case EROFS: return "Read-only file system";
+    case EDOM: return "Math argument out of domain";
+    case ERANGE: return "Result out of range";
+    case ENAMETOOLONG: return "File name too long";
+    case EILSEQ: return "Invalid byte sequence";
+    default: return "Unknown error";
+    }
 }
 
 char *strstr(const char *haystack, const char *needle) {

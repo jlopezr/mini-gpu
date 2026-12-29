@@ -139,6 +139,51 @@ investigarlos como fallos normales:
 python run-mini-lcc-tests.py --backend sim-cpu --include-xfail
 ```
 
+### Casos C compilados con TinyCC
+
+El runner de TinyCC usa los mismos fuentes y expectativas de `u.lcc/mini-tst`.
+Desde la raíz, con el ejecutable del target MiniISA ya compilado:
+
+```powershell
+.\.venv\Scripts\python.exe t.tests/run-mini-tcc-smoke.py u.tcc/mini-tcc.exe
+```
+
+Por defecto ejecuta los casos 01–185 en `sim-cpu`. Se puede acotar la pasada con
+`--from 117 --through 139` o activar las pasadas posteriores de TinyCC con
+`--mini-postopt`. Con `--mini-opt --sizes` genera ensamblador simbólico, aplica
+`mini-opt` antes de ensamblar y muestra los tamaños estáticos antes y después.
+El runner enlaza con `crt0.s` y añade las rutinas auxiliares
+que el objeto referencia. Comprueba los registros, el estado de parada y los
+volcados de memoria que declare cada caso.
+
+### Arranque de libtcc en MiniCPU
+
+```powershell
+.\.venv\Scripts\python.exe t.tests/run-mini-libtcc.py u.tcc/mini-tcc.exe
+```
+
+La prueba enlaza los objetos ELF del compilador cruzado y convierte la imagen
+para `sim-cpu`. Ya en MiniCPU, `libtcc` lee sus predefiniciones desde un volumen
+en memoria y compila una función que devuelve 42. El runner recupera el ELF
+`result.o` del simulador, lo ensambla y verifica que devuelve 42 en una segunda
+ejecución. Los archivos quedan en `_build/mini-libtcc`.
+
+Con `--suite`, el mismo arranque compila los 185 casos de `u.lcc/mini-tst`
+en MiniCPU. El runner recupera los ELF de cada lote y usa el runner de TinyCC
+para evaluar los resultados. `--from` y `--through` acotan los casos y
+`--sim-python` permite usar PyPy para la simulación del compilador.
+
+Para probar el servidor de archivos de `/pc`, pasa una carpeta de trabajo:
+
+```powershell
+.\.venv\Scripts\python.exe t.tests/run-mini-libtcc.py u.tcc/mini-tcc.exe --suite --pc-root _build/mini-libtcc/pc
+```
+
+El runner copia los fuentes y las cabeceras a esa carpeta. MiniCPU lee los
+`.c` por el puerto serie simulado y escribe cada ELF en `/pc/resultados/`.
+
+### Casos por backend
+
 Desde `t.tests`. `--port` es opcional: sin él, detecta el primer adaptador
 FTDI conectado; solo hace falta si hay varios o para forzar uno en concreto
 (por ejemplo, en Windows con "COM3"):

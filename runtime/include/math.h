@@ -39,6 +39,7 @@ double round(double x);
 double fmod(double x, double y);
 double frexp(double x, int *exp);
 double ldexp(double x, int exp);
+long double ldexpl(long double x, int exp);
 double modf(double x, double *ip);
 
 double sqrt(double x);

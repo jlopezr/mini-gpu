@@ -90,6 +90,15 @@ class RemoteFsTest(unittest.TestCase):
                 self.assertEqual(1, self.ask(operation, payload)[0])
         self.assertEqual(b"no", self.outside.read_bytes())
 
+    def test_unlink_solo_ficheros(self):
+        directory = self.root / "sub"
+        directory.mkdir()
+        self.assertEqual(1, self.ask("U", b"sub")[0])
+        self.assertTrue(directory.is_dir())
+        self.assertEqual(1, self.ask("U", b"../secreto.txt")[0])
+        self.assertEqual((0, b""), self.ask("U", b"hola.txt"))
+        self.assertFalse((self.root / "hola.txt").exists())
+
     def test_no_sale_de_la_carpeta(self):
         for name in ("../secreto.txt", "..\\secreto.txt", str(self.outside),
                      "a/../../secreto.txt", "."):

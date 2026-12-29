@@ -17,6 +17,8 @@ sim-sys _build/c/math_test.bin
 - **Constante 0.0 y denormales:** `atan(0)` se llamaba a sí misma sin fin porque `rcc` confundía `0.0` con un
   denormal de la misma unidad (`mini-tst/178`). `ldexp` llega hasta el menor denormal.
 - **Resto:** `sqrt`, `sin`, `exp`, `log`, `floor`, `ceil` y `trunc`, con tolerancia.
+- **Conversiones:** desbordamiento de enteros y posición de `endptr`, redondeo directo a `float`,
+  lectura del menor subnormal de `double` y escalado finito con `ldexpl`.
 
 El caso de `fmod(1e300, 1e-5)` son unas 1.100 vueltas de coma flotante por software; por eso el límite de
 instrucciones es mayor que el de `string_test`.

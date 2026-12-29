@@ -99,24 +99,42 @@ double frexp(double x, int *exp) {
 }
 
 double ldexp(double x, int exp) {
-    double scale;
+    const u64 hidden = (u64)1 << 52;
+    u64 bits = bits_of(x);
+    u64 sign = bits & ((u64)1 << 63);
+    u64 fraction = bits & (hidden - 1);
+    int field = (int)((bits >> 52) & 0x7ff);
 
-    if (x == 0.0 || __mini_isnan(x) || __mini_isinf(x))
-        return x;
-    while (exp > 1000) {
-        x *= 8.98846567431158e+307;              /* 2^1023 */
-        exp -= 1023;
-        if (__mini_isinf(x))
-            return x;
+    if (field == 0x7ff || (!field && !fraction)) return x;
+    if (exp > 2200) return from_bits(sign | ((u64)0x7ff << 52));
+    if (exp < -2200) return from_bits(sign);
+    if (field) {
+        fraction |= hidden;
+    } else {
+        field = 1;
+        while (fraction < hidden) {
+            fraction <<= 1;
+            --field;
+        }
     }
-    while (exp < -1000) {
-        x *= 2.2250738585072014e-308;            /* 2^-1022 */
-        exp += 1022;
-        if (x == 0.0)
-            return x;
+    field += exp;
+    if (field >= 0x7ff) return from_bits(sign | ((u64)0x7ff << 52));
+    if (field > 0) return from_bits(sign | ((u64)field << 52) | (fraction - hidden));
+    if (field < -52) return from_bits(sign);
+
+    /* A subnormal result needs exactly one rounding step. */
+    {
+        int shift = 1 - field;
+        u64 half = (u64)1 << (shift - 1);
+        u64 rest = fraction & ((half << 1) - 1);
+        fraction >>= shift;
+        if (rest > half || (rest == half && (fraction & 1))) ++fraction;
+        return from_bits(sign | fraction);
     }
-    scale = from_bits((u64)(exp + 1023) << 52);
-    return x * scale;
+}
+
+long double ldexpl(long double x, int exp) {
+    return ldexp((double)x, exp);
 }
 
 double fmod(double x, double y) {

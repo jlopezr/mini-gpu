@@ -28,7 +28,7 @@ una carpeta crezca, se divide en subcarpetas (`include/gpu/`…), con los nombre
 | [`stdlib.h`](include/stdlib.h) | Utilidades (`atoi`, `abs`, `exit`, `atexit`) y heap freestanding (`mini_heap_init`, `malloc`, `free`, `calloc`, `realloc`). `exit` conserva su estado y ejecuta `HALT`. |
 | [`ctype.h`](include/ctype.h) y [`strings.h`](include/strings.h) | Utilidades ASCII (`toupper`, `tolower`, `isspace`, `isprint`, `isalpha`, `isdigit`) y extensiones POSIX (`bzero`, `strcasecmp`, `strncasecmp`). |
 | [`stdio.h`](include/stdio.h), [`console.h`](include/console.h) | Formatter mínimo (`printf`, `snprintf`, `fputs`) con salida serie por defecto; consola HDMI y espejo serie+consola como destinos explícitos. |
-| [`math.h`](include/math.h) | La libm de `double` y de `float`: `fabs`, `floor`, `ceil`, `trunc`, `round`, `fmod`, `frexp`, `ldexp`, `modf`, `sqrt`, `hypot`, `pow`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2` y sus versiones `f`, más `INFINITY`, `NAN` y `HUGE_VAL`. Faltan `sinh`, `cosh`, `tanh`, `cbrt` y `errno`. El `double` es softfloat, así que `sin` o `exp` (series de potencias) son lentas; no está medido. `fmod` es exacto (resta `y·2^k`, sin dividir `x` entre `y`). |
+| [`math.h`](include/math.h) | La libm de `double` y de `float`: `fabs`, `floor`, `ceil`, `trunc`, `round`, `fmod`, `frexp`, `ldexp`, `modf`, `sqrt`, `hypot`, `pow`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2` y sus versiones `f`, más `INFINITY`, `NAN` y `HUGE_VAL`. Faltan `sinh`, `cosh`, `tanh`, `cbrt`. Las funciones actuales devuelven NaN en errores de dominio sin actualizar `errno`. El `double` es softfloat, así que `sin` o `exp` (series de potencias) son lentas; no está medido. `fmod` es exacto (resta `y·2^k`, sin dividir `x` entre `y`). |
 | [`audio.h`](include/audio.h) | Ring PCM S16 estéreo a 48 kHz. El productor C publica `write_index` al DMA AUDIO y consulta su `read_index` por MMIO. |
 
 ## `src/`
@@ -42,6 +42,7 @@ una carpeta crezca, se divide en subcarpetas (`include/gpu/`…), con los nombre
 | [`bench.inc`](src/bench.inc) | `bench_init`, `bench_now`: los ciclos de CPU (cero en los simuladores) | `mmio.inc`; con `BOARD`, la placa |
 | [`string.c`](src/string.c) | Memoria y cadenas de `string.h`. Código de CPU | `string.h` |
 | [`stdlib.c`](src/stdlib.c) | Utilidades y heap con lista libre coalescente, inicializado sobre una arena del programa | `stdlib.h`, `string.h` |
+| [`errno.c`](src/errno.c) | Variable compartida `errno`, inicializada a cero | [`errno.h`](include/errno.h) |
 | [`stdio.c`](src/stdio.c) | Formatter y sinks de texto serie, consola HDMI o buffer | `stdio.h`, `console.h`, `mmio.h` |
 | [`math.c`](src/math.c) | La libm de `math.h`. Se pasa a `mini-cc` como una fuente más; `mini-opt` (con `--whole-program`) deja solo lo que se usa, así que enlazarlo entero cuesta poco (en Doom, `fabs` suma 56 bytes). Test: [`math_test`](../t.tests/cases-cpu/libc/math_test/README.md) | `math.h`, softfloat |
 | [`audio.c`](src/audio.c) | Configuración MMIO y productor C del ring PCM para el DMA AUDIO | `audio.h`, `mmio.h` |
@@ -107,6 +108,44 @@ solo tocan `R31`.
 Cuando exista una barrera de datos propia (ver `46.mini-shell/TODO.md`), solo cambian estos
 cuerpos. El caso `t.tests/cases-cpu-gpu/dma/dcache-inv` lo comprueba: lee un buffer, deja que
 la GPU lo escriba, invalida y lo relee; sin la llamada falla en la 47.
+
+### Descriptores de archivo
+
+Para usar `open`, `read`, `lseek` y `close`, añade `vfs_fd.c` y `errno.c` al
+build del VFS e incluye `fcntl.h` y `unistd.h`. Los descriptores empiezan en 3
+y comparten las cuatro ranuras del VFS con `fopen`. Cada apertura conserva su
+propio cursor. `fdopen` permite usar `stdio` con un descriptor existente sin
+abrir el archivo otra vez. `fclose` cierra también ese descriptor.
+
+`open` acepta `O_RDONLY`, `O_WRONLY | O_CREAT | O_TRUNC` y
+`O_WRONLY | O_CREAT | O_APPEND`. `O_BINARY` vale cero y los permisos de
+creación siguen los del volumen. `lseek` comparte el desplazamiento y los
+límites del volumen con `fseek`, y devuelve la posición alcanzada.
+
+### Saltos no locales desde C
+
+`setjmp.h` declara `jmp_buf`, `setjmp` y `longjmp`. Enlaza
+`runtime/src/setjmp.s` con el programa. El buffer ocupa 64 bytes y guarda
+los registros preservados del MiniABI, la pila y la dirección de retorno.
+`longjmp` debe ejecutarse mientras sigue activa la función que guardó el
+contexto. Las variables automáticas locales modificadas entre ambas llamadas
+solo tienen un valor definido después del salto si son `volatile`.
+
+### Conversiones numéricas
+
+`strto.c` implementa `strtoul`, `strtoull`, `strtof`, `strtod` y `strtold`,
+declaradas en `stdlib.h`. Enlázalo junto con `errno.c`. Las conversiones
+flotantes aceptan decimales y hexadecimales con punto ASCII y redondean al
+más cercano, con empate al par, en la precisión de destino. `long double`
+tiene la misma precisión que `double` en MiniISA. `math.c` aporta `ldexpl`
+sobre el mismo escalado binario que usa `ldexp`.
+
+### Fecha y hora
+
+`time.h` declara `time` y `localtime`. Añade `runtime/src/time.c` al
+enlazado. Mientras MiniCPU no tenga reloj de calendario, `time()` devuelve
+la época Unix (`0`). `localtime()` convierte la marca de 32 bits recibida a
+calendario UTC. TinyCC usa ambas funciones para `__DATE__` y `__TIME__`.
 
 ## Cómo se buscan
 

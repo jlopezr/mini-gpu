@@ -136,12 +136,14 @@ def main() -> None:
         print(f"Simulador: {exc}", file=sys.stderr)
         raise SystemExit(2) from None
     cpu.load_program(program)
+    entry = cpu.pc
     for address, data in extra:
         try:
             cpu.load_program(data, address)
         except (ValueError, IndexError, OSError) as exc:
             print(f"Simulador: --load {address:#x}: {exc}", file=sys.stderr)
             raise SystemExit(2) from None
+    cpu.pc = entry
     sim_peripherals.start_display(cpu)
     limited = None
     try:

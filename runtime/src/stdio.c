@@ -107,15 +107,23 @@ static int buffer_emit(int c, void *ctx) {
     return c;
 }
 
-static void emit_unsigned(Putc putc_fn, void *ctx, unsigned value, unsigned base,
+static void emit_unsigned(Putc putc_fn, void *ctx, unsigned long long value, unsigned base,
                           unsigned width, int zero_pad, int upper, int *count) {
-    char digits[11];
+    char digits[22];
     unsigned n = 0;
     do {
-        unsigned digit = value % base;
+        unsigned digit;
+        if (value == (unsigned)value) {
+            unsigned word = (unsigned)value;
+            digit = word % base;
+            value = word / base;
+        } else {
+            unsigned long long quotient = value / base;
+            digit = (unsigned)(value - quotient * base);
+            value = quotient;
+        }
         digits[n++] = (char)(digit < 10 ? '0' + digit
             : (upper ? 'A' : 'a') + digit - 10);
-        value /= base;
     } while (value);
     while (n < width) {
         putc_fn(zero_pad ? '0' : ' ', ctx);
@@ -134,6 +142,7 @@ static int vformat(Putc putc_fn, void *ctx, const char *fmt, va_list ap) {
         unsigned width = 0;
         int precision = -1;
         int zero_pad = 0;
+        int length_modifier = 0;
         int c;
         if (*fmt != '%') {
             putc_fn((unsigned char)*fmt++, ctx);
@@ -152,10 +161,17 @@ static int vformat(Putc putc_fn, void *ctx, const char *fmt, va_list ap) {
             while (*fmt >= '0' && *fmt <= '9')
                 precision = precision * 10 + (*fmt++ - '0');
         }
-        if (*fmt == 'l') ++fmt;
+        while (*fmt == 'l' && length_modifier < 2) {
+            ++fmt;
+            ++length_modifier;
+        }
+        if (!*fmt) break;
         c = (unsigned char)*fmt++;
         if (c == 'd' || c == 'i') {
-            int value = va_arg(ap, int);
+            long long value;
+            if (length_modifier == 2) value = va_arg(ap, long long);
+            else if (length_modifier == 1) value = va_arg(ap, long);
+            else value = va_arg(ap, int);
             if (precision >= 0) {
                 width = (unsigned)precision;
                 zero_pad = 1;
@@ -164,21 +180,19 @@ static int vformat(Putc putc_fn, void *ctx, const char *fmt, va_list ap) {
                 putc_fn('-', ctx);
                 ++count;
                 if (width) --width;
-                emit_unsigned(putc_fn, ctx, (unsigned)-(value + 1) + 1u, 10, width,
+                emit_unsigned(putc_fn, ctx, 0ULL - (unsigned long long)value, 10, width,
                               zero_pad, 0, &count);
-            } else emit_unsigned(putc_fn, ctx, (unsigned)value, 10, width, zero_pad, 0, &count);
-        } else if (c == 'u') {
+            } else emit_unsigned(putc_fn, ctx, (unsigned long long)value, 10, width, zero_pad, 0, &count);
+        } else if (c == 'u' || c == 'x' || c == 'X' || c == 'o') {
+            unsigned long long value;
+            if (length_modifier == 2) value = va_arg(ap, unsigned long long);
+            else if (length_modifier == 1) value = va_arg(ap, unsigned long);
+            else value = va_arg(ap, unsigned);
             if (precision >= 0) {
                 width = (unsigned)precision;
                 zero_pad = 1;
             }
-            emit_unsigned(putc_fn, ctx, va_arg(ap, unsigned), 10, width, zero_pad, 0, &count);
-        } else if (c == 'x' || c == 'X' || c == 'o') {
-            if (precision >= 0) {
-                width = (unsigned)precision;
-                zero_pad = 1;
-            }
-            emit_unsigned(putc_fn, ctx, va_arg(ap, unsigned), c == 'o' ? 8 : 16,
+            emit_unsigned(putc_fn, ctx, value, c == 'u' ? 10 : c == 'o' ? 8 : 16,
                           width, zero_pad, c == 'X', &count);
         } else if (c == 'p') {
             emit_unsigned(putc_fn, ctx, (unsigned)va_arg(ap, void *), 16,
@@ -255,6 +269,8 @@ int fseek(FILE *stream, long offset, int whence)
 { (void)stream; (void)offset; (void)whence; return -1; }
 long ftell(FILE *stream) { (void)stream; return -1; }
 int feof(FILE *stream) { (void)stream; return 1; }
+int getc(FILE *stream) { (void)stream; return EOF; }
+int ungetc(int c, FILE *stream) { (void)c; (void)stream; return EOF; }
 int remove(const char *path) { (void)path; return -1; }
 int rename(const char *oldpath, const char *newpath)
 { (void)oldpath; (void)newpath; return -1; }
@@ -283,6 +299,12 @@ int tee_printf(const char *fmt, ...) {
 }
 
 int putchar(int c) { return serial_putc(c); }
+
+int fputc(int c, FILE *stream) {
+    unsigned char byte = (unsigned char)c;
+    if (stream == stdout || stream == stderr) return putchar(byte);
+    return fwrite(&byte, 1, 1, stream) == 1 ? byte : EOF;
+}
 
 int puts(const char *s) {
     int count = 0;
@@ -315,6 +337,15 @@ int snprintf(char *dst, size_t size, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     result = vsnprintf(dst, size, fmt, ap);
+    va_end(ap);
+    return result;
+}
+
+int sprintf(char *dst, const char *fmt, ...) {
+    int result;
+    va_list ap;
+    va_start(ap, fmt);
+    result = vsnprintf(dst, (size_t)-1, fmt, ap);
     va_end(ap);
     return result;
 }

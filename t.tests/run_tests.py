@@ -1889,6 +1889,8 @@ def main() -> int:
                         metavar="N",
                         help="lista las N ejecuciones más lentas al terminar "
                              "(10 si se omite el valor)")
+    parser.add_argument("--instructions", action="store_true",
+                        help="muestra las instrucciones ejecutadas de cada caso que pasa")
     parser.add_argument("--output-timings-json", type=Path, metavar="FICHERO",
                         help="escribe tiempos de pared por caso y el total en JSON "
                              "(para herramientas; no cambia las comprobaciones)")
@@ -2163,6 +2165,8 @@ def main() -> int:
                 else:
                     print(f"PASS {case['name']} [{backend_name}]"
                           f"{slow}{video_timing}")
+                    if args.instructions and result.get("instructions") is not None:
+                        print(f"INSTRUCTIONS {case['name']} {backend_name} {result['instructions']}")
 
             if args.backend in ('gpu-both', 'gpu-sys-both'):
                 left = results['sim-gpu']

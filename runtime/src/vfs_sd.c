@@ -1,6 +1,7 @@
 /* vfs_sd.c - el volumen /sd: FatFs sobre la microSD, con carpetas. De solo lectura
  * salvo que se compile con VFS_SD_WRITABLE=1 (ver runtime/fatfs/ffconf.h). */
 /* dirent.h y ff.h declaran los dos un tipo DIR: el de dirent.h se aparta aqui. */
+#include <errno.h>
 #define DIR MiniDirHandle
 #include <dirent.h>
 #undef DIR
@@ -39,10 +40,11 @@ static int sd_volume_close(int slot) {
     return f_close(&files[slot]) == FR_OK ? 0 : -1;
 }
 
-static unsigned sd_volume_read(int slot, void *buffer, unsigned count) {
+static long sd_volume_read(int slot, void *buffer, unsigned count) {
     UINT done = 0;
-    if (f_read(&files[slot], buffer, (UINT)count, &done) != FR_OK) return 0;
-    return done;
+    if (f_read(&files[slot], buffer, (UINT)count, &done) != FR_OK)
+        return done ? (long)done : -1;
+    return (long)done;
 }
 
 static unsigned sd_volume_write(int slot, const void *buffer, unsigned count) {
@@ -100,6 +102,18 @@ static int sd_remove(const char *path) {
     return f_unlink(path) == FR_OK ? 0 : -1;
 }
 
+static int sd_unlink(const char *path) {
+    FILINFO info;
+    FRESULT status;
+
+    if (sd_mount() != 0) return -EIO;
+    status = f_stat(path, &info);
+    if (status == FR_NO_FILE || status == FR_NO_PATH) return -ENOENT;
+    if (status != FR_OK) return -EIO;
+    if (info.fattrib & AM_DIR) return -EISDIR;
+    return f_unlink(path) == FR_OK ? 0 : -EIO;
+}
+
 /* No pisa un destino que ya existe. */
 static int sd_rename(const char *from, const char *to) {
     if (sd_mount() != 0) return -1;
@@ -112,8 +126,8 @@ struct FsVolume vfs_sd = {
     sd_volume_seek, sd_volume_tell, sd_volume_size,
     sd_dir_open, sd_dir_read, sd_dir_close,
 #if VFS_SD_WRITABLE
-    sd_make_dir, sd_remove, sd_rename
+    sd_make_dir, sd_remove, sd_rename, sd_unlink
 #else
-    0, 0, 0                     /* de solo lectura: mkdir, remove, rename */
+    0, 0, 0, 0                  /* de solo lectura */
 #endif
 };

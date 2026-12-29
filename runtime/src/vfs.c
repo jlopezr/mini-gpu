@@ -5,6 +5,8 @@
  * sus versiones que siempre fallan. Las rutas y montajes, en minifs.h.
  */
 #include <dirent.h>
+#include <errno.h>
+#include <limits.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -15,7 +17,7 @@
 #define MOUNTS      8
 #define POINT_SIZE  32
 #define SUB_SIZE    64
-#define PATH_SIZE   256
+#define PATH_SIZE   VFS_PATH_SIZE
 
 struct Mount {
     char point[POINT_SIZE];     /* sin barra final; "" es la raiz */
@@ -26,6 +28,8 @@ struct Mount {
 struct VfsFile {
     struct FsVolume *volume;    /* 0: libre */
     int end;                    /* la ultima lectura se quedo corta */
+    int descriptor_flags;       /* -1 si se abrio con fopen */
+    int pushback;               /* un byte de ungetc, o EOF */
 };
 
 struct MiniDir {
@@ -204,20 +208,38 @@ static struct FsVolume *locate(const char *name, char *inside) {
     return volume;
 }
 
-FILE *fopen(const char *name, const char *mode) {
+int vfs_open_slot(const char *name, const char *mode, int descriptor_flags) {
     char relative[PATH_SIZE];
     struct FsVolume *volume = locate(name, relative);
     int i;
 
-    if (!volume || relative[0] == '\0') return 0;
+    if (!volume) return -ENOENT;
+    if (relative[0] == '\0') return -EISDIR;
     for (i = 0; i < VFS_FILES; i++) {
         if (files[i].volume) continue;
-        if (volume->open(i, relative, mode) != 0) return 0;
+        if (volume->open(i, relative, mode) != 0)
+            return mode[0] == 'r' ? -ENOENT : -EACCES;
         files[i].volume = volume;
         files[i].end = 0;
-        return (FILE *)&files[i];
+        files[i].descriptor_flags = descriptor_flags;
+        files[i].pushback = EOF;
+        return i;
     }
-    return 0;
+    return -EMFILE;
+}
+
+FILE *vfs_slot_stream(int slot) {
+    return (FILE *)&files[slot];
+}
+
+int vfs_slot_flags(int slot) {
+    if (slot < 0 || slot >= VFS_FILES || !files[slot].volume) return -1;
+    return files[slot].descriptor_flags;
+}
+
+FILE *fopen(const char *name, const char *mode) {
+    int slot = vfs_open_slot(name, mode, -1);
+    return slot < 0 ? 0 : vfs_slot_stream(slot);
 }
 
 int fclose(FILE *stream) {
@@ -230,15 +252,30 @@ int fclose(FILE *stream) {
     return result;
 }
 
+long vfs_read_slot(int slot, void *ptr, unsigned wanted) {
+    unsigned char *out = ptr;
+    unsigned pushed = 0;
+    long done;
+
+    if (!wanted) return 0;
+    if (files[slot].pushback != EOF) {
+        *out++ = (unsigned char)files[slot].pushback;
+        files[slot].pushback = EOF;
+        pushed = 1;
+        if (--wanted == 0) return 1;
+    }
+    done = files[slot].volume->read(slot, out, wanted);
+    if (done < 0 || (unsigned long)done < wanted) files[slot].end = 1;
+    return done < 0 ? (pushed ? 1 : -1) : done + (long)pushed;
+}
+
 size_t fread(void *ptr, size_t size, size_t count, FILE *stream) {
     int slot = slot_of(stream);
-    unsigned wanted = (unsigned)(size * count);
-    unsigned done;
+    long done;
 
-    if (slot < 0 || wanted == 0) return 0;
-    done = files[slot].volume->read(slot, ptr, wanted);
-    if (done < wanted) files[slot].end = 1;
-    return done / size;
+    if (slot < 0 || !size || count > (size_t)LONG_MAX / size) return 0;
+    done = vfs_read_slot(slot, ptr, (unsigned)(size * count));
+    return done < 0 ? 0 : (size_t)done / size;
 }
 
 size_t fwrite(const void *ptr, size_t size, size_t count, FILE *stream) {
@@ -249,23 +286,48 @@ size_t fwrite(const void *ptr, size_t size, size_t count, FILE *stream) {
     return files[slot].volume->write(slot, ptr, wanted) / size;
 }
 
-int fseek(FILE *stream, long offset, int whence) {
+int getc(FILE *stream) {
+    unsigned char byte;
+    return fread(&byte, 1, 1, stream) == 1 ? byte : EOF;
+}
+
+int ungetc(int c, FILE *stream) {
     int slot = slot_of(stream);
+
+    if (slot < 0 || c == EOF || files[slot].pushback != EOF) return EOF;
+    files[slot].pushback = (unsigned char)c;
+    files[slot].end = 0;
+    return files[slot].pushback;
+}
+
+static long stream_position(int slot) {
+    long pos = files[slot].volume->tell(slot);
+    return pos > 0 && files[slot].pushback != EOF ? pos - 1 : pos;
+}
+
+long vfs_seek_slot(int slot, long offset, int whence) {
     long base;
 
-    if (slot < 0) return -1;
     if (whence == SEEK_SET) base = 0;
-    else if (whence == SEEK_CUR) base = files[slot].volume->tell(slot);
+    else if (whence == SEEK_CUR) base = stream_position(slot);
     else if (whence == SEEK_END) base = files[slot].volume->size(slot);
-    else return -1;
-    if (base + offset < 0) return -1;
+    else return -EINVAL;
+    if (base < 0) return -EIO;
+    if (offset < -base || offset > LONG_MAX - base) return -EINVAL;
+    if (files[slot].volume->seek(slot, base + offset) != 0) return -EIO;
     files[slot].end = 0;
-    return files[slot].volume->seek(slot, base + offset);
+    files[slot].pushback = EOF;
+    return files[slot].volume->tell(slot);
+}
+
+int fseek(FILE *stream, long offset, int whence) {
+    int slot = slot_of(stream);
+    return slot < 0 || vfs_seek_slot(slot, offset, whence) < 0 ? -1 : 0;
 }
 
 long ftell(FILE *stream) {
     int slot = slot_of(stream);
-    return slot < 0 ? -1 : files[slot].volume->tell(slot);
+    return slot < 0 ? -1 : stream_position(slot);
 }
 
 DIR *opendir(const char *name) {
@@ -340,6 +402,48 @@ int remove(const char *name) {
     return volume->remove(relative);
 }
 
+int vfs_unlink_path(const char *name) {
+    char relative[PATH_SIZE];
+    struct FsVolume *volume = locate(name, relative);
+
+    if (!volume) return -ENOENT;
+    if (!relative[0]) return -EISDIR;
+    if (!volume->unlink_file) return -EROFS;
+    return volume->unlink_file(relative);
+}
+
+int vfs_absolute_path(const char *name, char *out) {
+    char path[PATH_SIZE], inside[PATH_SIZE];
+    struct FsVolume *volume;
+    const char *prefix;
+    DIR *dir;
+    int slot;
+
+    init();
+    if (!name[0]) return -ENOENT;
+    if (absolute(path, name, sizeof path) != 0) return -ENAMETOOLONG;
+    if (!path[0]) {
+        strcpy(out, "/");
+        return 0;
+    }
+    volume = resolve(path, inside, sizeof inside);
+    if (!volume) return -ENOENT;
+    prefix = volume == &vfs_pc ? "/pc" : "/sd";
+    if (strlen(prefix) + strlen(inside) >= PATH_SIZE) return -ENAMETOOLONG;
+
+    dir = opendir(path);
+    if (dir) {
+        closedir(dir);
+    } else {
+        slot = vfs_open_slot(path, "rb", -1);
+        if (slot < 0) return slot;
+        fclose(vfs_slot_stream(slot));
+    }
+    strcpy(out, prefix);
+    strcat(out, inside);
+    return 0;
+}
+
 int rename(const char *from, const char *to) {
     char old_path[PATH_SIZE];
     char new_path[PATH_SIZE];
@@ -354,6 +458,7 @@ int rename(const char *from, const char *to) {
 int feof(FILE *stream) {
     int slot = slot_of(stream);
     if (slot < 0) return 1;
+    if (files[slot].pushback != EOF) return 0;
     return files[slot].end ||
            files[slot].volume->tell(slot) >= files[slot].volume->size(slot);
 }

@@ -241,6 +241,9 @@ class RemoteFs:
             path = self.path_of(payload.decode("cp437"))
             path.rmdir() if path.is_dir() else path.unlink()
             return b""
+        if operation == "U":
+            self.path_of(payload.decode("cp437")).unlink()
+            return b""
         if operation == "V":
             old, new = (self.path_of(part)
                         for part in payload.decode("cp437").split("\0"))

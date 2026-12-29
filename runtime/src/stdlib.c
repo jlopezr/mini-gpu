@@ -37,6 +37,46 @@ int abs(int n) {
     return n < 0 ? -n : n;
 }
 
+static void swap_elements(unsigned char *a, unsigned char *b, size_t size) {
+    while (size--) {
+        unsigned char byte = *a;
+        *a++ = *b;
+        *b++ = byte;
+    }
+}
+
+static void sift_down(unsigned char *base, size_t root, size_t count, size_t size,
+                      int (*compare)(const void *, const void *)) {
+    while (root < count / 2) {
+        size_t child = 2 * root + 1;
+        unsigned char *element = base + root * size;
+        unsigned char *largest = base + child * size;
+
+        if (child + 1 < count && compare(largest, largest + size) < 0) {
+            ++child;
+            largest += size;
+        }
+        if (compare(element, largest) >= 0) return;
+        swap_elements(element, largest, size);
+        root = child;
+    }
+}
+
+void qsort(void *ptr, size_t count, size_t size,
+           int (*compare)(const void *, const void *)) {
+    unsigned char *base = ptr;
+    size_t root;
+
+    if (!size || count < 2) return;
+    /* Heapsort needs neither recursion nor temporary storage for an element. */
+    for (root = count / 2; root != 0; --root)
+        sift_down(base, root - 1, count, size, compare);
+    while (--count != 0) {
+        swap_elements(base, base + count * size, size);
+        sift_down(base, 0, count, size, compare);
+    }
+}
+
 void __mini_exit(void);
 
 #define ATEXIT_MAX 32u

@@ -24,5 +24,7 @@ char *strrchr(const char *s, int c);
 char *strchr(const char *s, int c);
 char *strstr(const char *haystack, const char *needle);
 char *strdup(const char *s);
+char *strerror(int error);
+char *strpbrk(const char *s, const char *accept);
 
 #endif

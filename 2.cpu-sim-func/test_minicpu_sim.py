@@ -441,6 +441,19 @@ leaf:
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("Perfil de CPU: 12 instrucciones", result.stdout)
 
+    def test_extra_load_keeps_program_entry(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / "p.asm"
+            program.write_text("MOVI R2, 256\nLOAD R1, R2, 0\nHALT\n", encoding="utf-8")
+            data = Path(folder) / "data.bin"
+            data.write_bytes(struct.pack("<I", 42))
+            result = self.run_cli(str(program), "--load", "256", str(data))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("R01 = 0x0000002A (42)", result.stdout)
+
 
 class ZeroRegisterTest(unittest.TestCase):
     """R0 cableado a cero: escrituras descartadas, lecturas siempre cero."""

@@ -107,7 +107,7 @@ class Function:
         reservar R5-R9 como entradas. Optimizar su interior con el contrato C
         de `defs_uses()` no es seguro sin metadatos específicos.
         """
-        if self.name.startswith("__mini_"):
+        if self.name.startswith("__mini_") or self.name in {"setjmp", "longjmp"}:
             return True
         # El runtime escrito a mano (u.lcc/runtime/softfloat_mini.s): lo declarado `leafcall` y sus bloques
         # privados `__sfa*`. Se encadenan con `BRA` y dejan valores en R5-R6 de un bloque a otro, y el modelo
@@ -122,6 +122,9 @@ class Function:
             if line.kind != "instr" or line.op != "JAL" or len(line.args) != 2:
                 continue
             link, target = (arg.strip() for arg in line.args)
+            # El retorno de longjmp no es una arista del grafo de la función.
+            if target == "setjmp":
+                return True
             if link.upper() != "R31" or target.startswith("__mini_"):
                 return True
         return False

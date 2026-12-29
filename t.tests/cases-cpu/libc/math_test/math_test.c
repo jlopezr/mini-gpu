@@ -2,7 +2,9 @@
    fmod se compara bit a bit con el resultado exacto (el de la libm del PC): x - trunc(x/y)*y redondea, y con un
    cociente que redondea a un entero de mas (5.5 / 1.1) o que pasa de 2^53 (1e17 / 3) se equivoca en una unidad
    entera. El resto, con tolerancia. main devuelve un bit por comprobacion que falla: 0 si todo va bien. */
+#include <errno.h>
 #include <math.h>
+#include <stdlib.h>
 
 union bits { double d; unsigned w[2]; };
 
@@ -64,5 +66,27 @@ int main(void) {
         if (r != 1.0 / zero || r < 0.0) errors |= 16777216;
         r = fabs(calls++ ? 1.0 : -3.0);
         if (calls != 1 || r != 3.0) errors |= 33554432;
-    }    return errors;
+    }
+
+    {
+        char *end;
+        union { float value; unsigned bits; } f;
+
+        errno = 0;
+        if (strtoul("42949672960!", &end, 10) != 0xffffffffUL ||
+            *end != '!' || errno != ERANGE)
+            errors |= 1 << 26;
+        errno = 0;
+        if (strtoull("18446744073709551616!", &end, 10) != (unsigned long long)-1 ||
+            *end != '!' || errno != ERANGE)
+            errors |= 1 << 27;
+        /* Just above a binary32 midpoint, but rounds to the midpoint in binary64. */
+        f.value = strtof("1.0000000596046448", &end);
+        if (f.bits != 0x3f800001u || *end) errors |= 1 << 28;
+        r = strtod("2.4703282292062328e-324!", &end);
+        if (high(r) != 0 || low(r) != 1 || *end != '!') errors |= 1 << 29;
+        r = ldexpl(2.0, 1001);
+        if (high(r) != 0x7e900000u || low(r) != 0) errors |= 1 << 30;
+    }
+    return errors;
 }

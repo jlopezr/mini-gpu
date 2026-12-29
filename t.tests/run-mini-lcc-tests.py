@@ -95,6 +95,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--include-xfail", action="store_true",
                         help="incluye los xfail conocidos de mini-lcc como fallos normales de t.tests")
     parser.add_argument("--durations", type=int, nargs="?", const=10, default=0)
+    parser.add_argument("--instructions", action="store_true",
+                        help="muestra las instrucciones ejecutadas de cada caso")
     parser.add_argument("-y", "--yes", action="store_true")
     parser.add_argument("--no-upload", action="store_true")
     args = parser.parse_args(argv)
@@ -121,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
     command = [
         sys.executable,
         str(ROOT / "run_tests.py"),
-        *map(str, cases),
+        *(os.path.relpath(path, ROOT) for path in cases),
         "--backend", args.backend,
     ]
     for version in args.version:
@@ -130,6 +132,8 @@ def main(argv: list[str] | None = None) -> int:
         command.extend(["--port", args.port])
     if args.durations:
         command.extend(["--durations", str(args.durations)])
+    if args.instructions:
+        command.append("--instructions")
     if args.yes:
         command.append("--yes")
     if args.no_upload:

@@ -15,6 +15,7 @@
  */
 #include <console.h>
 #include <dirent.h>
+#include <errno.h>
 #include <mmio.h>
 #include <string.h>
 #include <minifs.h>
@@ -153,7 +154,7 @@ static long block(int operation, int slot, const void *address,
     return (long)((unsigned)answer[0] | ((unsigned)answer[1] << 8));
 }
 
-static unsigned pc_read(int slot, void *buffer, unsigned count) {
+static long pc_read(int slot, void *buffer, unsigned count) {
     unsigned char *out = (unsigned char *)buffer;
     unsigned done = 0;
 
@@ -173,12 +174,13 @@ static unsigned pc_read(int slot, void *buffer, unsigned count) {
             send_word(ask, 2);
             got = reply(out + done, ask, WAIT_REPLY);
         }
-        if (got <= 0) break;
+        if (got < 0) return done ? (long)done : -1;
+        if (got == 0) break;
         done += (unsigned)got;
         positions[slot] += got;
         if ((unsigned)got < ask) break;
     }
-    return done;
+    return (long)done;
 }
 
 static unsigned pc_write(int slot, const void *buffer, unsigned count) {
@@ -270,6 +272,7 @@ static int on_path(int operation, const char *path) {
 static int pc_make_dir(const char *path) { return on_path('M', path); }
 
 static int pc_remove(const char *path) { return on_path('X', path); }
+static int pc_unlink(const char *path) { return on_path('U', path) == 0 ? 0 : -EIO; }
 
 static int pc_rename(const char *from, const char *to) {
     if (!fs_host_present()) return -1;
@@ -282,5 +285,5 @@ static int pc_rename(const char *from, const char *to) {
 
 struct FsVolume vfs_pc = {
     pc_open, pc_close, pc_read, pc_write, pc_seek, pc_tell, pc_size,
-    pc_dir_open, pc_dir_read, pc_dir_close, pc_make_dir, pc_remove, pc_rename
+    pc_dir_open, pc_dir_read, pc_dir_close, pc_make_dir, pc_remove, pc_rename, pc_unlink
 };
